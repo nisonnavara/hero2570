@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>สำรวจภาษีป้าย</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e4a6b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,'Noto Sans Thai',sans-serif;background:#e8f3fb;color:#12293b}
+header{position:sticky;top:0;z-index:5;background:#0e4a6b;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1}
+#net{font-size:13px;padding:3px 10px;border-radius:99px;background:#16a34a}
+#net.off{background:#dc2626}
+header button{background:#ffffff33;color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:18px}
+main{max-width:720px;margin:0 auto;padding:12px}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 2px 8px #0001}
+h2{font-size:17px;margin:0 0 10px}
+label.l{display:block;font-weight:600;margin:10px 0 4px}
+input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;border-radius:10px;background:#fff}
+.r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.own{display:grid;grid-template-columns:120px 1fr;gap:10px}
+.slot{border:1.5px dashed #7bb4d8;border-radius:12px;padding:10px;margin-top:10px}
+.slot img{display:block;max-width:100%;max-height:200px;margin-top:8px;border-radius:8px}
+.btn{display:inline-block;background:#0284c7;color:#fff;border-radius:10px;padding:10px 14px;margin:6px 8px 0 0;font-weight:600;border:0;font-size:15px}
+.btn.alt{background:#475569}.btn.red{background:#dc2626}
+.go{width:100%;margin:14px 0 0;padding:14px;font-size:17px}
+.q{border-top:1px solid #dbe7f0;padding:10px 0}
+.tag{font-size:13px;padding:2px 8px;border-radius:99px;background:#e2e8f0}
+.tag.error{background:#fecaca}.tag.sending{background:#fde68a}
+#msg{margin-top:10px;font-weight:600}.ok{color:#15803d}.err{color:#b91c1c}
+</style>
+</head>
+<body>
+<header>
+  <h1>สำรวจภาษีป้าย</h1><span id="net">ออนไลน์</span><button id="cfgBtn" aria-label="ตั้งค่า">⚙</button>
+</header>
+<main>
+<form id="f" class="card" autocomplete="off">
+  <h2>บันทึกป้ายใหม่</h2>
+  <label class="l" for="shopName">ชื่อร้าน *</label><input id="shopName" required>
+  <label class="l" for="ownerName">เจ้าของ *</label>
+  <div class="own">
+    <select id="prefix"><option>นางสาว</option><option>บริษัท</option><option>หจก.</option><option>นาย</option><option>นาง</option><option>ร้าน</option><option>อื่นๆ</option></select>
+    <input id="ownerName" required placeholder="ชื่อ-นามสกุล / ชื่อกิจการ">
+  </div>
+  <label class="l" for="signLabel">ชื่อป้าย / จุดติดตั้ง *</label><input id="signLabel" required placeholder="เช่น 12 ม.12 ต.บัวสลี">
+  <div class="r2">
+    <div><label class="l" for="category">หมวดป้าย *</label>
+      <select id="category"><option>ป้ายหน้าร้าน</option><option>ป้ายข้างทาง</option></select></div>
+    <div><label class="l" for="status">สถานะสำรวจ *</label>
+      <select id="status"><option>สำรวจแล้ว</option><option>ยังไม่สำรวจ</option></select></div>
+  </div>
+  <label class="l" for="qty">จำนวนป้ายที่เหมือนกัน * (ป้ายข้างทางต้องมีรูปทุกป้าย สูงสุด 30)</label>
+  <input id="qty" type="number" min="1" max="30" value="1" inputmode="numeric" required>
+  <label class="l" for="signType">ประเภทป้าย *</label>
+  <select id="signType" required>
+    <option value="">-- เลือกประเภทป้าย --</option>
+    <option>1. อักษรไทยล้วน</option>
+    <option>2. อักษรไทยปนอักษรต่างประเทศ / ภาพ / เครื่องหมาย</option>
+    <option>3. ไม่มีอักษรไทย / มีอักษรไทยบางส่วนใต้หรือต่ำกว่าอักษรต่างประเทศ</option>
+  </select>
+  <div class="r2">
+    <div><label class="l" for="width">กว้าง (ซม.) *</label><input id="width" type="number" step="any" inputmode="decimal" required></div>
+    <div><label class="l" for="height">ยาว (ซม.) *</label><input id="height" type="number" step="any" inputmode="decimal" required></div>
+  </div>
+  <label class="l" for="sides">จำนวนด้าน</label>
+  <select id="sides"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+  <div id="slots"></div>
+  <button class="btn go" type="submit">บันทึก (เก็บในเครื่อง แล้วส่งเมื่อมีเน็ต)</button>
+  <div id="msg"></div>
+</form>
+
+<section class="card">
+  <h2>รอส่งขึ้นระบบ <span id="cnt" class="tag">0</span></h2>
+  <button class="btn" id="syncBtn" type="button">ส่งตอนนี้</button>
+  <div id="queue"></div>
+</section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cfg = () => { try { return JSON.parse(localStorage.getItem('cfg') || '{}'); } catch (e) { return {}; } };
+
+/* ---------- เก็บคิวในเครื่อง (IndexedDB) ---------- */
+const dbp = new Promise((ok, no) => {
+  const r = indexedDB.open('signs', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'id' });
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+async function tx(mode, fn) {
+  const db = await dbp;
+  return new Promise((ok, no) => {
+    const t = db.transaction('q', mode);
+    const req = fn(t.objectStore('q'));
+    t.oncomplete = () => ok(req.result);
+    t.onerror = () => no(t.error);
+  });
+}
+const putItem = (it) => tx('readwrite', (s) => s.put(it));
+const delItem = (id) => tx('readwrite', (s) => s.delete(id));
+const allItems = () => tx('readonly', (s) => s.getAll());
+
+/* ---------- รูปถ่าย ---------- */
+let photos = [];
+const slots = () => {
+  const n = +$('sides').value;
+  const road = $('category').value === 'ป้ายข้างทาง';
+  return n * (road ? Math.min(Math.max(+$('qty').value || 1, 1), 30) : 1);
+};
+
+async function shrink(file) {
+  const draw = (src) => {
+    const k = Math.min(1, 1280 / Math.max(src.width, src.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * k));
+    c.height = Math.max(1, Math.round(src.height * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.75);
+  };
+  try { const b = await createImageBitmap(file); const o = draw(b); b.close && b.close(); return o; } catch (e) {}
+  const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    return draw(img);
+  } catch (e) { return url; }
+}
+
+function renderSlots() {
+  const sides = +$('sides').value, n = slots(), road = $('category').value === 'ป้ายข้างทาง';
+  $('slots').innerHTML = Array.from({ length: n }, (_, i) => {
+    const name = road ? `ป้ายที่ ${Math.floor(i / sides) + 1} ด้านที่ ${i % sides + 1}` : `ด้านที่ ${i + 1}`;
+    return `<div class="slot"><b>รูป${name}</b><br>
+      <label class="btn">📷 ถ่ายรูป<input type="file" accept="image/*" capture="environment" hidden data-i="${i}"></label>
+      <label class="btn alt">🖼 เลือกรูป<input type="file" accept="image/*" hidden data-i="${i}"></label>
+      <img id="pv${i}" alt="" ${photos[i] ? `src="${photos[i]}"` : 'hidden'}></div>`;
+  }).join('');
+}
+$('slots').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0], i = +e.target.dataset.i;
+  if (!f) return;
+  try {
+    photos[i] = await shrink(f);       // อ่านเก็บไว้ทันที ไม่ต้องกลับไปอ่านไฟล์ตอนบันทึก
+    const img = $('pv' + i); img.src = photos[i]; img.hidden = false;
+  } catch (err) { $('msg').innerHTML = '<span class="err">อ่านรูปไม่ได้ กรุณาถ่ายใหม่</span>'; }
+  e.target.value = '';
+});
+['sides', 'category', 'qty'].forEach((id) => $(id).addEventListener('change', renderSlots));
+$('status').addEventListener('change', () => {
+  const need = $('status').value === 'สำรวจแล้ว';
+  ['signType', 'width', 'height'].forEach((id) => { $(id).required = need; });
+});
+
+/* ---------- บันทึกลงคิว ---------- */
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const surveyed = $('status').value === 'สำรวจแล้ว', n = slots();
+  const list = Array.from({ length: n }, (_, i) => photos[i] || null);
+  if (surveyed && list.some((p) => !p)) {
+    $('msg').innerHTML = '<span class="err">สำรวจแล้ว ต้องมีรูปครบทุกช่อง</span>';
+    return;
+  }
+  const item = {
+    id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
+    createdAt: Date.now(),
+    state: 'pending', err: '',
+    data: {
+      shopName: $('shopName').value.trim(),
+      ownerName: $('prefix').value + ' ' + $('ownerName').value.trim(),
+      signLabel: $('signLabel').value.trim(),
+      signType: $('signType').value,
+      width: $('width').value, height: $('height').value,
+      sideCount: $('sides').value, category: $('category').value,
+      surveyStatus: $('status').value, quantity: $('qty').value
+    },
+    photos: list, urls: []
+  };
+  await putItem(item);
+  const keepCat = $('category').value;
+  $('f').reset(); photos = []; $('category').value = keepCat;
+  $('status').dispatchEvent(new Event('change')); renderSlots();
+  $('msg').innerHTML = '<span class="ok">บันทึกในเครื่องแล้ว</span>';
+  await renderQueue(); syncAll();
+});
+
+/* ---------- ส่งขึ้นระบบ ---------- */
+async function api(body) {
+  const { url, key } = cfg();
+  if (!url) throw new Error('ยังไม่ได้ตั้งค่าที่อยู่ระบบ (กดปุ่ม ⚙)');
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ key }, body)) });
+  const j = await r.json();
+  if (!j.ok) { const er = new Error(j.error || 'ระบบปฏิเสธ'); er.server = true; throw er; }
+  return j;
+}
+let syncing = false;
+async function syncAll() {
+  if (syncing || !navigator.onLine || !cfg().url) return;
+  syncing = true;
+  try {
+    for (const it of await allItems()) {
+      try {
+        it.state = 'sending'; it.err = ''; await renderQueue(it);
+        for (let i = 0; i < it.photos.length; i++) {
+          if (it.photos[i] && !it.urls[i]) {
+            const r = await api({ action: 'upload', shopName: it.data.shopName, idx: i + 1,
+              image: { imageBase64: it.photos[i], imageName: `photo${i + 1}.jpg`, mimeType: 'image/jpeg' } });
+            it.urls[i] = r.fileUrl; await putItem(it);
+          }
+        }
+        await api({ action: 'save', id: it.id, data: Object.assign({}, it.data, { uploadedUrls: Array.from(it.urls, (u) => u || null) }) });
+        await delItem(it.id);
+        $('msg').innerHTML = `<span class="ok">ส่งแล้ว: ${esc(it.data.shopName)}</span>`;
+      } catch (err) {
+        it.state = 'error'; it.err = err.message || 'ส่งไม่สำเร็จ'; await putItem(it);
+        if (!err.server) break;   // เน็ตหลุด หยุดรอรอบหน้า
+      }
+    }
+  } finally { syncing = false; renderQueue(); }
+}
+async function renderQueue(live) {
+  const items = await allItems();
+  if (live) items.forEach((x) => { if (x.id === live.id) x.state = live.state; });
+  $('cnt').textContent = items.length;
+  const label = { pending: 'รอส่ง', sending: 'กำลังส่ง...', error: 'ส่งไม่สำเร็จ' };
+  $('queue').innerHTML = items.map((x) => `<div class="q"><b>${esc(x.data.shopName)}</b>
+    <span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span><br>
+    ${esc(x.data.category)} · ${esc(x.data.surveyStatus)} · ${x.photos.filter(Boolean).length} รูป
+    ${x.err ? `<br><span class="err">${esc(x.err)}</span>` : ''}<br>
+    <button class="btn red" type="button" data-del="${esc(x.id)}">ลบ</button></div>`).join('') || '<p>ไม่มีรายการค้าง</p>';
+}
+$('queue').addEventListener('click', async (e) => {
+  const id = e.target.dataset.del;
+  if (id && confirm('ลบรายการนี้ออกจากเครื่อง? (ยังไม่ได้ส่งขึ้นระบบ)')) { await delItem(id); renderQueue(); }
+});
+$('syncBtn').onclick = syncAll;
+
+/* ---------- ตั้งค่า / สถานะเครือข่าย ---------- */
+$('cfgBtn').onclick = () => {
+  const c = cfg();
+  const url = prompt('ที่อยู่เว็บแอป Apps Script (ลงท้าย /exec)', c.url || '');
+  if (url === null) return;
+  const key = prompt('รหัสลับ (ตรงกับ API_KEY ใน Code.gs)', c.key || '');
+  if (key === null) return;
+  localStorage.setItem('cfg', JSON.stringify({ url: url.trim(), key: key.trim() }));
+  syncAll();
+};
+const setNet = () => { $('net').textContent = navigator.onLine ? 'ออนไลน์' : 'ออฟไลน์'; $('net').className = navigator.onLine ? '' : 'off'; };
+addEventListener('online', () => { setNet(); syncAll(); });
+addEventListener('offline', setNet);
+setInterval(syncAll, 30000);
+
+setNet(); $('status').dispatchEvent(new Event('change')); renderSlots(); renderQueue();
+if (!cfg().url) $('cfgBtn').click(); else syncAll();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
