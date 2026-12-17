@@ -23,6 +23,11 @@ label.l{display:block;font-weight:600;margin:10px 0 4px}
 input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;border-radius:10px;background:#fff}
 .r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .own{display:grid;grid-template-columns:120px 1fr;gap:10px}
+.ctx{background:#fef3c7;border:1px solid #f59e0b;border-radius:10px;padding:10px;margin-bottom:6px;font-weight:600}
+.ctx button{margin-left:8px;padding:4px 10px;border:0;border-radius:8px;background:#475569;color:#fff}
+.sign{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0 8px}
+.sign span.t{flex:1 1 100%}
+.btn.sm{padding:6px 12px;margin:0;font-size:14px}
 .slot{border:1.5px dashed #7bb4d8;border-radius:12px;padding:10px;margin-top:10px}
 .slot img{display:block;max-width:100%;max-height:200px;margin-top:8px;border-radius:8px}
 .btn{display:inline-block;background:#0284c7;color:#fff;border-radius:10px;padding:10px 14px;margin:6px 8px 0 0;font-weight:600;border:0;font-size:15px}
@@ -41,7 +46,9 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 <main>
 <form id="f" class="card" autocomplete="off">
   <h2>บันทึกป้ายใหม่</h2>
-  <label class="l" for="shopName">ชื่อร้าน *</label><input id="shopName" required>
+  <div id="ctx" class="ctx" hidden></div>
+  <label class="l" for="shopName">ชื่อร้าน *</label><input id="shopName" list="shops" required>
+  <datalist id="shops"></datalist>
   <label class="l" for="ownerName">เจ้าของ *</label>
   <div class="own">
     <select id="prefix"><option>นางสาว</option><option>บริษัท</option><option>หจก.</option><option>นาย</option><option>นาง</option><option>ร้าน</option><option>อื่นๆ</option></select>
@@ -70,7 +77,8 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
   <label class="l" for="sides">จำนวนด้าน</label>
   <select id="sides"><option>1</option><option>2</option><option>3</option><option>4</option></select>
   <div id="slots"></div>
-  <button class="btn go" type="submit">บันทึก (เก็บในเครื่อง แล้วส่งเมื่อมีเน็ต)</button>
+  <button class="btn go" type="submit" value="more">บันทึก + เพิ่มป้ายต่อ (ร้านเดียวกัน)</button>
+  <button class="btn go alt" type="submit" value="done">บันทึก และจบร้านนี้ (ร้านใหม่)</button>
   <div id="msg"></div>
 </form>
 
@@ -83,6 +91,8 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+const shopKey = (d) => (norm(d.shopName) + '__' + norm(d.ownerName)).toLowerCase();
 const cfg = () => { try { return JSON.parse(localStorage.getItem('cfg') || '{}'); } catch (e) { return {}; } };
 
 /* ---------- เก็บคิวในเครื่อง (IndexedDB) ---------- */
@@ -103,7 +113,9 @@ async function tx(mode, fn) {
 }
 const putItem = (it) => tx('readwrite', (s) => s.put(it));
 const delItem = (id) => tx('readwrite', (s) => s.delete(id));
-const allItems = () => tx('readonly', (s) => s.getAll());
+const getItem = (id) => tx('readonly', (s) => s.get(id));
+const allItems = async () => (await tx('readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
+let editingId = null, sendingId = null;
 
 /* ---------- รูปถ่าย ---------- */
 let photos = [];
@@ -169,22 +181,64 @@ $('f').addEventListener('submit', async (e) => {
     createdAt: Date.now(),
     state: 'pending', err: '',
     data: {
-      shopName: $('shopName').value.trim(),
-      ownerName: $('prefix').value + ' ' + $('ownerName').value.trim(),
-      signLabel: $('signLabel').value.trim(),
+      shopName: norm($('shopName').value),
+      ownerName: norm($('prefix').value + ' ' + $('ownerName').value),
+      signLabel: norm($('signLabel').value),
       signType: $('signType').value,
       width: $('width').value, height: $('height').value,
       sideCount: $('sides').value, category: $('category').value,
       surveyStatus: $('status').value, quantity: $('qty').value
     },
+    form: { prefix: $('prefix').value, ownerName: $('ownerName').value },
     photos: list, urls: []
   };
+  if (editingId) {
+    const old = await getItem(editingId);
+    if (old) {
+      item.id = old.id; item.createdAt = old.createdAt;
+      // รูปที่ไม่ได้เปลี่ยน ใช้ลิงก์ที่อัปโหลดไปแล้วต่อได้
+      item.urls = item.photos.map((p, i) => (p && old.photos[i] === p ? (old.urls[i] || null) : null));
+    }
+    editingId = null;
+  }
   await putItem(item);
-  const keepCat = $('category').value;
-  $('f').reset(); photos = []; $('category').value = keepCat;
+  const more = e.submitter && e.submitter.value === 'more';
+  const keep = { prefix: $('prefix').value, shopName: $('shopName').value, ownerName: $('ownerName').value,
+    signLabel: $('signLabel').value, category: $('category').value };
+  $('f').reset(); photos = [];
+  $('category').value = keep.category;
+  rememberShop(keep);
+  if (more) {
+    Object.keys(keep).forEach((k) => { $(k).value = keep[k]; });
+    const n = (await allItems()).filter((x) => shopKey(x.data) === shopKey(item.data)).length;
+    $('ctx').hidden = false;
+    $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${item.data.shopName}" — บันทึกแล้ว ${n} ป้ายในคิว (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
+  } else {
+    $('ctx').hidden = true;
+  }
   $('status').dispatchEvent(new Event('change')); renderSlots();
-  $('msg').innerHTML = '<span class="ok">บันทึกในเครื่องแล้ว</span>';
+  $('msg').innerHTML = '<span class="ok">บันทึกในเครื่องแล้ว' + (more ? ' — กรอกป้ายถัดไปได้เลย' : '') + '</span>';
+  scrollTo({ top: 0, behavior: 'smooth' });
   await renderQueue(); syncAll();
+});
+
+/* ---------- จำร้านที่เคยกรอก (พิมพ์ชื่อแล้วเติมข้อมูลให้) ---------- */
+const recents = () => { try { return JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) { return []; } };
+function rememberShop(s) {
+  const k = shopKey(s);
+  const list = recents().filter((r) => shopKey(r) !== k);
+  list.unshift({ prefix: s.prefix, shopName: norm(s.shopName), ownerName: norm(s.ownerName), signLabel: norm(s.signLabel) });
+  localStorage.setItem('recent', JSON.stringify(list.slice(0, 50)));
+  fillShops();
+}
+function fillShops() {
+  $('shops').innerHTML = recents().map((r) => `<option value="${esc(r.shopName)}"></option>`).join('');
+}
+$('shopName').addEventListener('change', () => {
+  const r = recents().find((x) => norm(x.shopName).toLowerCase() === norm($('shopName').value).toLowerCase());
+  if (r && !$('ownerName').value) {
+    $('prefix').value = r.prefix; $('ownerName').value = r.ownerName; $('signLabel').value = r.signLabel;
+  }
 });
 
 /* ---------- ส่งขึ้นระบบ ---------- */
@@ -201,7 +255,10 @@ async function syncAll() {
   if (syncing || !navigator.onLine || !cfg().url) return;
   syncing = true;
   try {
-    for (const it of await allItems()) {
+    for (const snap of await allItems()) {
+      const it = await getItem(snap.id);
+      if (!it) continue;
+      sendingId = it.id;
       try {
         it.state = 'sending'; it.err = ''; await renderQueue(it);
         for (let i = 0; i < it.photos.length; i++) {
@@ -219,22 +276,72 @@ async function syncAll() {
         if (!err.server) break;   // เน็ตหลุด หยุดรอรอบหน้า
       }
     }
-  } finally { syncing = false; renderQueue(); }
+  } finally { syncing = false; sendingId = null; renderQueue(); }
 }
 async function renderQueue(live) {
   const items = await allItems();
   if (live) items.forEach((x) => { if (x.id === live.id) x.state = live.state; });
   $('cnt').textContent = items.length;
   const label = { pending: 'รอส่ง', sending: 'กำลังส่ง...', error: 'ส่งไม่สำเร็จ' };
-  $('queue').innerHTML = items.map((x) => `<div class="q"><b>${esc(x.data.shopName)}</b>
-    <span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span><br>
-    ${esc(x.data.category)} · ${esc(x.data.surveyStatus)} · ${x.photos.filter(Boolean).length} รูป
-    ${x.err ? `<br><span class="err">${esc(x.err)}</span>` : ''}<br>
-    <button class="btn red" type="button" data-del="${esc(x.id)}">ลบ</button></div>`).join('') || '<p>ไม่มีรายการค้าง</p>';
+  const groups = new Map();
+  items.forEach((x) => { const k = shopKey(x.data); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+  $('queue').innerHTML = [...groups.values()].map((g) => `<div class="q"><b>${esc(g[0].data.shopName)}</b> · ${esc(g[0].data.ownerName)} (${g.length} รายการ)
+    <br><button class="btn sm" type="button" data-add="${esc(g[0].id)}">＋ เพิ่มป้ายในร้านนี้</button>
+    ${g.map((x) => `<div class="sign"><span class="t">${esc(x.data.signLabel)} · ${esc(x.data.category)} · ${esc(x.data.surveyStatus)}
+      ${x.data.width ? ` · ${esc(x.data.width)}×${esc(x.data.height)} ซม.` : ''} · ×${esc(x.data.quantity)} ป้าย · ${x.photos.filter(Boolean).length} รูป
+      <span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
+      <button class="btn alt sm" type="button" data-edit="${esc(x.id)}">แก้ไข</button>
+      <button class="btn red sm" type="button" data-del="${esc(x.id)}">ลบ</button></div>`).join('')}
+  </div>`).join('') || '<p>ไม่มีรายการค้าง</p>';
 }
+
+function ownerParts(it) {
+  if (it.form) return it.form;
+  const o = it.data.ownerName;
+  for (const opt of Array.from($('prefix').options, (x) => x.value)) {
+    if (o.startsWith(opt + ' ')) return { prefix: opt, ownerName: o.slice(opt.length + 1) };
+  }
+  return { prefix: 'อื่นๆ', ownerName: o };
+}
+function fillShopFields(it) {
+  const p = ownerParts(it);
+  $('prefix').value = p.prefix; $('shopName').value = it.data.shopName;
+  $('ownerName').value = p.ownerName; $('signLabel').value = it.data.signLabel;
+  $('category').value = it.data.category;
+}
+function clearForm() {
+  editingId = null; $('f').reset(); photos = [];
+  $('ctx').hidden = true; $('status').dispatchEvent(new Event('change')); renderSlots();
+}
+$('ctx').addEventListener('click', (e) => { if (e.target.id === 'cancelEdit') { clearForm(); $('msg').textContent = ''; } });
+
 $('queue').addEventListener('click', async (e) => {
-  const id = e.target.dataset.del;
-  if (id && confirm('ลบรายการนี้ออกจากเครื่อง? (ยังไม่ได้ส่งขึ้นระบบ)')) { await delItem(id); renderQueue(); }
+  const t = e.target, id = t.dataset.del || t.dataset.edit || t.dataset.add;
+  if (!id) return;
+  if (sendingId === id && !t.dataset.add) { alert('รายการนี้กำลังส่งอยู่ รอสักครู่แล้วลองใหม่'); return; }
+  const it = await getItem(id);
+  if (!it) { renderQueue(); return; }
+  if (t.dataset.del) {
+    if (confirm('ลบรายการนี้ออกจากเครื่อง? (ยังไม่ได้ส่งขึ้นระบบ)')) { await delItem(id); renderQueue(); }
+    return;
+  }
+  clearForm();
+  fillShopFields(it);
+  if (t.dataset.edit) {
+    editingId = id;
+    $('status').value = it.data.surveyStatus; $('qty').value = it.data.quantity;
+    $('signType').value = it.data.signType; $('width').value = it.data.width;
+    $('height').value = it.data.height; $('sides').value = it.data.sideCount;
+    $('status').dispatchEvent(new Event('change'));
+    photos = it.photos.slice(); renderSlots();
+    $('ctx').hidden = false;
+    $('ctx').innerHTML = `กำลังแก้ไขรายการ: ${esc(it.data.shopName)} <button id="cancelEdit" type="button">ยกเลิก</button>`;
+  } else {
+    $('ctx').hidden = false;
+    $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${it.data.shopName}" (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
+  }
+  $('msg').textContent = '';
+  scrollTo({ top: 0, behavior: 'smooth' });
 });
 $('syncBtn').onclick = syncAll;
 
@@ -253,7 +360,7 @@ addEventListener('online', () => { setNet(); syncAll(); });
 addEventListener('offline', setNet);
 setInterval(syncAll, 30000);
 
-setNet(); $('status').dispatchEvent(new Event('change')); renderSlots(); renderQueue();
+fillShops(); setNet(); $('status').dispatchEvent(new Event('change')); renderSlots(); renderQueue();
 if (!cfg().url) $('cfgBtn').click(); else syncAll();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
