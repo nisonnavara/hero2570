@@ -83,6 +83,14 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 </form>
 
 <section class="card">
+  <h2>ข้อมูลในระบบ <span id="dbCnt" class="tag">0</span></h2>
+  <div id="dbInfo" style="font-size:13px;color:#475569">ยังไม่ได้ดึงข้อมูล</div>
+  <input id="dbSearch" type="search" placeholder="ค้นหาชื่อร้าน / เจ้าของ / ชื่อป้าย" style="margin-top:8px">
+  <button class="btn" id="dbRefresh" type="button">↻ ดึงข้อมูลล่าสุด</button>
+  <div id="dbList"></div>
+</section>
+
+<section class="card">
   <h2>รอส่งขึ้นระบบ <span id="cnt" class="tag">0</span></h2>
   <button class="btn" id="syncBtn" type="button">ส่งตอนนี้</button>
   <div id="queue"></div>
@@ -97,16 +105,20 @@ const cfg = () => { try { return JSON.parse(localStorage.getItem('cfg') || '{}')
 
 /* ---------- เก็บคิวในเครื่อง (IndexedDB) ---------- */
 const dbp = new Promise((ok, no) => {
-  const r = indexedDB.open('signs', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'id' });
+  const r = indexedDB.open('signs', 2);
+  r.onupgradeneeded = () => {
+    const db = r.result;
+    if (!db.objectStoreNames.contains('q')) db.createObjectStore('q', { keyPath: 'id' });
+    if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'k' });
+  };
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
 });
-async function tx(mode, fn) {
+async function tx(mode, fn, store = 'q') {
   const db = await dbp;
   return new Promise((ok, no) => {
-    const t = db.transaction('q', mode);
-    const req = fn(t.objectStore('q'));
+    const t = db.transaction(store, mode);
+    const req = fn(t.objectStore(store));
     t.oncomplete = () => ok(req.result);
     t.onerror = () => no(t.error);
   });
@@ -116,6 +128,14 @@ const delItem = (id) => tx('readwrite', (s) => s.delete(id));
 const getItem = (id) => tx('readonly', (s) => s.get(id));
 const allItems = async () => (await tx('readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
 let editingId = null, sendingId = null;
+let editMeta = null;   // เมื่อแก้ไขรายการที่มีอยู่ในระบบ: { row, stamp, sep }
+let sepOverride = null; // รูปแบบเว้นวรรคชื่อเจ้าของ เมื่อเพิ่มป้ายให้ร้านที่มีอยู่ในระบบแล้ว
+let kept = [];         // ลิงก์รูปเดิมในระบบ (ใช้เมื่อไม่ได้ถ่ายใหม่)
+const thumb = (u) => { const m = String(u || '').match(/[-\w]{25,}/); return m ? `https://drive.google.com/thumbnail?id=${m[0]}&sz=w400` : ''; };
+
+/* ---------- แคชข้อมูลจากระบบ (ดู/แก้ไขตอนออฟไลน์) ---------- */
+const kvGet = (k) => tx('readonly', (s) => s.get(k), 'kv');
+const kvPut = (o) => tx('readwrite', (s) => s.put(o), 'kv');
 
 /* ---------- รูปถ่าย ---------- */
 let photos = [];
@@ -149,7 +169,7 @@ function renderSlots() {
     return `<div class="slot"><b>รูป${name}</b><br>
       <label class="btn">📷 ถ่ายรูป<input type="file" accept="image/*" capture="environment" hidden data-i="${i}"></label>
       <label class="btn alt">🖼 เลือกรูป<input type="file" accept="image/*" hidden data-i="${i}"></label>
-      <img id="pv${i}" alt="" ${photos[i] ? `src="${photos[i]}"` : 'hidden'}></div>`;
+      <img id="pv${i}" alt="" ${photos[i] ? `src="${photos[i]}"` : (kept[i] ? `src="${esc(thumb(kept[i]))}"` : 'hidden')}>${!photos[i] && kept[i] ? '<div style="font-size:13px;color:#475569">ใช้รูปเดิมในระบบ (ถ่ายใหม่เพื่อเปลี่ยน)</div>' : ''}</div>`;
   }).join('');
 }
 $('slots').addEventListener('change', async (e) => {
@@ -172,17 +192,19 @@ $('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const surveyed = $('status').value === 'สำรวจแล้ว', n = slots();
   const list = Array.from({ length: n }, (_, i) => photos[i] || null);
-  if (surveyed && list.some((p) => !p)) {
+  if (surveyed && list.some((p, i) => !p && !kept[i])) {
     $('msg').innerHTML = '<span class="err">สำรวจแล้ว ต้องมีรูปครบทุกช่อง</span>';
     return;
   }
+  // รักษารูปแบบชื่อเจ้าของเดิม (มี/ไม่มีเว้นวรรคหลังคำนำหน้า) ไม่ให้ร้านแตกเป็นหลายกลุ่มในระบบ
+  const sep = editMeta ? (editMeta.sep || '') : (sepOverride == null ? ' ' : sepOverride);
   const item = {
     id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
     createdAt: Date.now(),
     state: 'pending', err: '',
     data: {
       shopName: norm($('shopName').value),
-      ownerName: norm($('prefix').value + ' ' + $('ownerName').value),
+      ownerName: norm($('prefix').value + sep + $('ownerName').value),
       signLabel: norm($('signLabel').value),
       signType: $('signType').value,
       width: $('width').value, height: $('height').value,
@@ -190,22 +212,28 @@ $('f').addEventListener('submit', async (e) => {
       surveyStatus: $('status').value, quantity: $('qty').value
     },
     form: { prefix: $('prefix').value, ownerName: $('ownerName').value },
-    photos: list, urls: []
+    sep: sep,
+    photos: list,
+    urls: list.map((p, i) => (p ? null : (kept[i] || null))),   // ช่องที่ไม่ได้ถ่ายใหม่ ใช้ลิงก์รูปเดิม
+    edit: editMeta ? Object.assign({}, editMeta) : null
   };
   if (editingId) {
     const old = await getItem(editingId);
     if (old) {
       item.id = old.id; item.createdAt = old.createdAt;
       // รูปที่ไม่ได้เปลี่ยน ใช้ลิงก์ที่อัปโหลดไปแล้วต่อได้
-      item.urls = item.photos.map((p, i) => (p && old.photos[i] === p ? (old.urls[i] || null) : null));
+      item.urls = item.photos.map((p, i) => (p ? (old.photos[i] === p ? (old.urls[i] || null) : null) : (kept[i] || null)));
     }
     editingId = null;
   }
+  const wasEdit = !!editMeta;
+  editMeta = null;
   await putItem(item);
   const more = e.submitter && e.submitter.value === 'more';
   const keep = { prefix: $('prefix').value, shopName: $('shopName').value, ownerName: $('ownerName').value,
-    signLabel: $('signLabel').value, category: $('category').value };
-  $('f').reset(); photos = [];
+    signLabel: wasEdit ? '' : $('signLabel').value, category: $('category').value };
+  $('f').reset(); photos = []; kept = [];
+  sepOverride = more ? sep : null;
   $('category').value = keep.category;
   rememberShop(keep);
   if (more) {
@@ -254,6 +282,7 @@ let syncing = false;
 async function syncAll() {
   if (syncing || !navigator.onLine || !cfg().url) return;
   syncing = true;
+  let sent = false;
   try {
     for (const snap of await allItems()) {
       const it = await getItem(snap.id);
@@ -268,8 +297,14 @@ async function syncAll() {
             it.urls[i] = r.fileUrl; await putItem(it);
           }
         }
-        await api({ action: 'save', id: it.id, data: Object.assign({}, it.data, { uploadedUrls: Array.from(it.urls, (u) => u || null) }) });
+        const up = Array.from(it.urls, (u) => u || null);
+        if (it.edit) {   // แก้ไขรายการเดิมในระบบ (แถวเดิม ไม่เพิ่มแถวใหม่)
+          await api({ action: 'update', data: Object.assign({}, it.data, { rowNumber: it.edit.row, stamp: it.edit.stamp, uploadedUrls: up }) });
+        } else {
+          await api({ action: 'save', id: it.id, data: Object.assign({}, it.data, { uploadedUrls: up }) });
+        }
         await delItem(it.id);
+        sent = true;
         $('msg').innerHTML = `<span class="ok">ส่งแล้ว: ${esc(it.data.shopName)}</span>`;
       } catch (err) {
         it.state = 'error'; it.err = err.message || 'ส่งไม่สำเร็จ'; await putItem(it);
@@ -277,11 +312,105 @@ async function syncAll() {
       }
     }
   } finally { syncing = false; sendingId = null; renderQueue(); }
+  refreshCache(sent);   // ส่งเสร็จ/ต่อเน็ตแล้ว ดึงข้อมูลล่าสุดมาเก็บไว้ (ถ้าเก่ากว่า 5 นาที)
 }
+
+/* ---------- ข้อมูลในระบบ: ดึงมาเก็บในเครื่อง ดู และแก้ไข ---------- */
+let dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set();
+async function loadCache() {
+  try { const c = await kvGet('list'); if (c) { dbSigns = c.signs || []; dbAt = c.at || 0; } } catch (e) {}
+  renderDb();
+}
+async function refreshCache(force) {
+  if (refreshing) return;
+  if (!navigator.onLine || !cfg().url) { if (force === 'manual') $('dbInfo').textContent = 'ออฟไลน์ — ใช้ข้อมูลที่เก็บไว้ในเครื่อง'; return; }
+  if (!force && dbAt && Date.now() - dbAt < 300000) return;
+  refreshing = true; $('dbInfo').textContent = 'กำลังดึงข้อมูลจากระบบ...';
+  try {
+    const j = await api({ action: 'list' });
+    dbSigns = j.signs || []; dbAt = Date.now();
+    await kvPut({ k: 'list', at: dbAt, signs: dbSigns });
+  } catch (err) {
+    $('dbInfo').innerHTML = `<span class="err">ดึงข้อมูลไม่สำเร็จ: ${esc(err.message)}</span>`;
+    refreshing = false; return;
+  }
+  refreshing = false; renderDb();
+}
+function renderDb() {
+  const q = norm($('dbSearch').value).toLowerCase();
+  const when = dbAt ? new Date(dbAt).toLocaleString('th-TH') : '';
+  $('dbInfo').textContent = dbAt ? `อัปเดตล่าสุด ${when} · ${dbSigns.length} รายการ (เก็บไว้ในเครื่อง ใช้ออฟไลน์ได้)` : 'ยังไม่ได้ดึงข้อมูล — ต่อเน็ตแล้วกด "ดึงข้อมูลล่าสุด"';
+  $('dbCnt').textContent = dbSigns.length;
+  const groups = new Map();
+  dbSigns.forEach((s) => {
+    if (q && !(s.shopName + ' ' + s.ownerName + ' ' + s.signLabel).toLowerCase().includes(q)) return;
+    const k = shopKey(s);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  });
+  const arr = [...groups.values()].sort((a, b) => Math.max(...b.map((x) => x.row)) - Math.max(...a.map((x) => x.row)));
+  const shown = q ? arr : arr.slice(0, 30);
+  $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)
+    <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
+    ${g.map((s) => `<div class="sign"><span class="t">${esc(s.signLabel)} · ${esc(s.category)} · ${esc(s.surveyStatus)}
+      ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
+      ${pendingRows.has(s.row) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}</span>
+      <button class="btn alt sm" type="button" data-dbedit="${s.row}">แก้ไข</button></div>`).join('')}
+  </div>`).join('') + (!q && arr.length > shown.length ? `<p>แสดง ${shown.length} จาก ${arr.length} ร้าน — พิมพ์ค้นหาเพื่อดูร้านอื่น</p>` : '')
+    || (dbAt ? '<p>ไม่พบข้อมูล</p>' : '');
+}
+function ensurePrefix(v) {
+  const sel = $('prefix');
+  if (!Array.from(sel.options).some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v || '(ตามเดิม)'; sel.appendChild(o); }
+  sel.value = v;
+}
+function splitOwner(o) {
+  const t = String(o || '');
+  for (const opt of Array.from($('prefix').options, (x) => x.value).filter(Boolean)) {
+    if (opt !== 'อื่นๆ' && t.startsWith(opt)) {
+      const rest = t.slice(opt.length);
+      return { prefix: opt, name: rest.trim(), sep: rest.startsWith(' ') ? ' ' : '' };
+    }
+  }
+  return { prefix: '', name: t, sep: '' };   // ไม่มีคำนำหน้าที่รู้จัก เก็บข้อความเดิมไว้ทั้งก้อน
+}
+$('dbSearch').addEventListener('input', renderDb);
+$('dbRefresh').onclick = () => refreshCache('manual');
+$('dbList').addEventListener('click', async (e) => {
+  const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd);
+  if (!row) return;
+  const s = dbSigns.find((x) => x.row === row);
+  if (!s) return;
+  const own = splitOwner(s.ownerName);
+  if (t.dataset.dbedit && pendingRows.has(row)) { alert('รายการนี้มีการแก้ไขรอส่งอยู่แล้ว กรุณาแก้ที่รายการในช่อง "รอส่งขึ้นระบบ" ด้านล่าง'); return; }
+  clearForm();
+  ensurePrefix(own.prefix);
+  $('shopName').value = s.shopName; $('ownerName').value = own.name; $('category').value = s.category;
+  if (t.dataset.dbedit) {
+    editMeta = { row: s.row, stamp: s.stamp, sep: own.sep };
+    $('status').value = s.surveyStatus; $('qty').value = s.quantity;
+    $('signLabel').value = s.signLabel; $('signType').value = s.signType || '';
+    $('width').value = s.width || ''; $('height').value = s.height || '';
+    $('sides').value = String(Math.min(Math.max(s.sideCount, 1), 4));
+    $('status').dispatchEvent(new Event('change'));
+    kept = (s.urls || []).slice();
+    renderSlots();
+    $('ctx').hidden = false;
+    $('ctx').innerHTML = `กำลังแก้ไขรายการในระบบ: ${esc(s.shopName)} <button id="cancelEdit" type="button">ยกเลิก</button>`;
+  } else {
+    sepOverride = own.sep;
+    $('ctx').hidden = false;
+    $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${s.shopName}" (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
+  }
+  $('msg').textContent = '';
+  scrollTo({ top: 0, behavior: 'smooth' });
+});
 async function renderQueue(live) {
   const items = await allItems();
   if (live) items.forEach((x) => { if (x.id === live.id) x.state = live.state; });
   $('cnt').textContent = items.length;
+  pendingRows = new Set(items.filter((x) => x.edit).map((x) => x.edit.row));
+  if (typeof renderDb === 'function' && $('dbList')) renderDb();
   const label = { pending: 'รอส่ง', sending: 'กำลังส่ง...', error: 'ส่งไม่สำเร็จ' };
   const groups = new Map();
   items.forEach((x) => { const k = shopKey(x.data); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
@@ -289,7 +418,7 @@ async function renderQueue(live) {
     <br><button class="btn sm" type="button" data-add="${esc(g[0].id)}">＋ เพิ่มป้ายในร้านนี้</button>
     ${g.map((x) => `<div class="sign"><span class="t">${esc(x.data.signLabel)} · ${esc(x.data.category)} · ${esc(x.data.surveyStatus)}
       ${x.data.width ? ` · ${esc(x.data.width)}×${esc(x.data.height)} ซม.` : ''} · ×${esc(x.data.quantity)} ป้าย · ${x.photos.filter(Boolean).length} รูป
-      <span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
+      ${x.edit ? '<span class="tag">แก้ไขรายการเดิม</span>' : ''}<span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
       <button class="btn alt sm" type="button" data-edit="${esc(x.id)}">แก้ไข</button>
       <button class="btn red sm" type="button" data-del="${esc(x.id)}">ลบ</button></div>`).join('')}
   </div>`).join('') || '<p>ไม่มีรายการค้าง</p>';
@@ -305,12 +434,12 @@ function ownerParts(it) {
 }
 function fillShopFields(it) {
   const p = ownerParts(it);
-  $('prefix').value = p.prefix; $('shopName').value = it.data.shopName;
+  ensurePrefix(p.prefix); $('shopName').value = it.data.shopName;
   $('ownerName').value = p.ownerName; $('signLabel').value = it.data.signLabel;
   $('category').value = it.data.category;
 }
 function clearForm() {
-  editingId = null; $('f').reset(); photos = [];
+  editingId = null; editMeta = null; sepOverride = null; kept = []; $('f').reset(); photos = [];
   $('ctx').hidden = true; $('status').dispatchEvent(new Event('change')); renderSlots();
 }
 $('ctx').addEventListener('click', (e) => { if (e.target.id === 'cancelEdit') { clearForm(); $('msg').textContent = ''; } });
@@ -333,10 +462,14 @@ $('queue').addEventListener('click', async (e) => {
     $('signType').value = it.data.signType; $('width').value = it.data.width;
     $('height').value = it.data.height; $('sides').value = it.data.sideCount;
     $('status').dispatchEvent(new Event('change'));
-    photos = it.photos.slice(); renderSlots();
+    photos = it.photos.slice();
+    kept = it.photos.map((p, i) => (p ? null : ((it.urls || [])[i] || null)));
+    if (it.edit) editMeta = Object.assign({}, it.edit); else sepOverride = it.sep == null ? null : it.sep;
+    renderSlots();
     $('ctx').hidden = false;
     $('ctx').innerHTML = `กำลังแก้ไขรายการ: ${esc(it.data.shopName)} <button id="cancelEdit" type="button">ยกเลิก</button>`;
   } else {
+    sepOverride = it.sep == null ? null : it.sep;
     $('ctx').hidden = false;
     $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${it.data.shopName}" (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
   }
@@ -356,12 +489,12 @@ $('cfgBtn').onclick = () => {
   syncAll();
 };
 const setNet = () => { $('net').textContent = navigator.onLine ? 'ออนไลน์' : 'ออฟไลน์'; $('net').className = navigator.onLine ? '' : 'off'; };
-addEventListener('online', () => { setNet(); syncAll(); });
+addEventListener('online', () => { setNet(); syncAll().then(() => refreshCache(true)); });
 addEventListener('offline', setNet);
 setInterval(syncAll, 30000);
 
 fillShops(); setNet(); $('status').dispatchEvent(new Event('change')); renderSlots(); renderQueue();
-if (!cfg().url) $('cfgBtn').click(); else syncAll();
+loadCache().then(() => { if (!cfg().url) $('cfgBtn').click(); else syncAll().then(() => refreshCache(true)); });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
