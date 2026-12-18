@@ -85,11 +85,13 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 </form>
 
 <section class="card">
-  <h2>ข้อมูลในระบบ <span id="dbCnt" class="tag">0</span></h2>
+<details id="dbBox">
+  <summary style="font-size:17px;font-weight:700;cursor:pointer;padding:2px 0">ข้อมูลในระบบ <span id="dbCnt" class="tag">0</span></summary>
   <div id="dbInfo" style="font-size:13px;color:#475569">ยังไม่ได้ดึงข้อมูล</div>
   <input id="dbSearch" type="search" placeholder="ค้นหาชื่อร้าน / เจ้าของ / ชื่อป้าย" style="margin-top:8px">
   <button class="btn" id="dbRefresh" type="button">↻ ดึงข้อมูลล่าสุด</button>
   <div id="dbList"></div>
+</details>
 </section>
 
 <section class="card">
@@ -497,6 +499,8 @@ addEventListener('offline', setNet);
 setInterval(syncAll, 30000);
 
 fillShops(); setNet(); $('status').dispatchEvent(new Event('change')); renderSlots(); renderQueue();
+try { $('dbBox').open = localStorage.getItem('dbOpen') === '1'; } catch (e) {}   // จำสถานะแถบย่อ (เริ่มต้น: พับไว้)
+$('dbBox').addEventListener('toggle', () => { try { localStorage.setItem('dbOpen', $('dbBox').open ? '1' : '0'); } catch (e) {} });
 loadCache().then(() => { if (!cfg().url) $('cfgBtn').click(); else syncAll().then(() => refreshCache(true)); });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
