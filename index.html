@@ -27,6 +27,8 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 .ctx button{margin-left:8px;padding:4px 10px;border:0;border-radius:8px;background:#475569;color:#fff}
 .sign{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0 8px}
 .sign span.t{flex:1 1 100%}
+.th{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px}
+.th img{width:84px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #9fb8cb;background:#e2e8f0}
 .btn.sm{padding:6px 12px;margin:0;font-size:14px}
 .slot{border:1.5px dashed #7bb4d8;border-radius:12px;padding:10px;margin-top:10px}
 .slot img{display:block;max-width:100%;max-height:200px;margin-top:8px;border-radius:8px}
@@ -355,6 +357,7 @@ function renderDb() {
     ${g.map((s) => `<div class="sign"><span class="t">${esc(s.signLabel)} · ${esc(s.category)} · ${esc(s.surveyStatus)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(s.row) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}</span>
+      ${(s.urls || []).length ? `<div class="th">${s.urls.map((u) => { const t = thumb(u); return t ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(t)}" alt=""></a>` : ''; }).join('')}</div>` : ''}
       <button class="btn alt sm" type="button" data-dbedit="${s.row}">แก้ไข</button></div>`).join('')}
   </div>`).join('') + (!q && arr.length > shown.length ? `<p>แสดง ${shown.length} จาก ${arr.length} ร้าน — พิมพ์ค้นหาเพื่อดูร้านอื่น</p>` : '')
     || (dbAt ? '<p>ไม่พบข้อมูล</p>' : '');
