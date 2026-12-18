@@ -302,7 +302,9 @@ async function syncAll() {
           }
         }
         const up = Array.from(it.urls, (u) => u || null);
-        if (it.edit) {   // แก้ไขรายการเดิมในระบบ (แถวเดิม ไม่เพิ่มแถวใหม่)
+        if (it.del) {   // ลบรายการออกจากระบบ
+          await api({ action: 'delete', data: { rowNumber: it.del.row, stamp: it.del.stamp } });
+        } else if (it.edit) {   // แก้ไขรายการเดิมในระบบ (แถวเดิม ไม่เพิ่มแถวใหม่)
           await api({ action: 'update', data: Object.assign({}, it.data, { rowNumber: it.edit.row, stamp: it.edit.stamp, uploadedUrls: up }) });
         } else {
           await api({ action: 'save', id: it.id, data: Object.assign({}, it.data, { uploadedUrls: up }) });
@@ -320,7 +322,7 @@ async function syncAll() {
 }
 
 /* ---------- ข้อมูลในระบบ: ดึงมาเก็บในเครื่อง ดู และแก้ไข ---------- */
-let dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set();
+let dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
 async function loadCache() {
   try { const c = await kvGet('list'); if (c) { dbSigns = c.signs || []; dbAt = c.at || 0; } } catch (e) {}
   renderDb();
@@ -358,9 +360,10 @@ function renderDb() {
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
     ${g.map((s) => `<div class="sign"><span class="t">${esc(s.signLabel)} · ${esc(s.category)} · ${esc(s.surveyStatus)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
-      ${pendingRows.has(s.row) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}</span>
+      ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
       ${(s.urls || []).length ? `<div class="th">${s.urls.map((u) => { const t = thumb(u); return t ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(t)}" alt=""></a>` : ''; }).join('')}</div>` : ''}
-      <button class="btn alt sm" type="button" data-dbedit="${s.row}">แก้ไข</button></div>`).join('')}
+      <button class="btn alt sm" type="button" data-dbedit="${s.row}">แก้ไข</button>
+      <button class="btn red sm" type="button" data-dbdel="${s.row}">ลบ</button></div>`).join('')}
   </div>`).join('') + (!q && arr.length > shown.length ? `<p>แสดง ${shown.length} จาก ${arr.length} ร้าน — พิมพ์ค้นหาเพื่อดูร้านอื่น</p>` : '')
     || (dbAt ? '<p>ไม่พบข้อมูล</p>' : '');
 }
@@ -382,12 +385,26 @@ function splitOwner(o) {
 $('dbSearch').addEventListener('input', renderDb);
 $('dbRefresh').onclick = () => refreshCache('manual');
 $('dbList').addEventListener('click', async (e) => {
-  const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd);
+  const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd || t.dataset.dbdel);
   if (!row) return;
   const s = dbSigns.find((x) => x.row === row);
   if (!s) return;
+  const busy = pendingRows.has(String(s.stamp)) || pendingDel.has(String(s.stamp));
+  if (t.dataset.dbdel) {
+    if (busy) { alert('ป้ายนี้มีรายการรอส่งอยู่แล้ว กรุณาจัดการที่ช่อง "รอส่งขึ้นระบบ" ด้านล่างก่อน'); return; }
+    if (!confirm(`ลบป้าย "${s.signLabel}" ของร้าน "${s.shopName}" ออกจากระบบ?\nรูปของป้ายนี้ใน Drive จะถูกลบด้วย (ส่งลบจริงเมื่อมีเน็ต ยกเลิกได้ที่ช่อง "รอส่งขึ้นระบบ")`)) return;
+    await putItem({
+      id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
+      createdAt: Date.now(), state: 'pending', err: '',
+      data: { shopName: s.shopName, ownerName: s.ownerName, signLabel: s.signLabel, signType: s.signType, width: s.width, height: s.height,
+        sideCount: s.sideCount, category: s.category, surveyStatus: s.surveyStatus, quantity: s.quantity },
+      photos: [], urls: [], del: { row: s.row, stamp: s.stamp }
+    });
+    await renderQueue(); syncAll();
+    return;
+  }
   const own = splitOwner(s.ownerName);
-  if (t.dataset.dbedit && pendingRows.has(row)) { alert('รายการนี้มีการแก้ไขรอส่งอยู่แล้ว กรุณาแก้ที่รายการในช่อง "รอส่งขึ้นระบบ" ด้านล่าง'); return; }
+  if (t.dataset.dbedit && busy) { alert('รายการนี้มีการแก้ไขรอส่งอยู่แล้ว กรุณาแก้ที่รายการในช่อง "รอส่งขึ้นระบบ" ด้านล่าง'); return; }
   clearForm();
   ensurePrefix(own.prefix);
   $('shopName').value = s.shopName; $('ownerName').value = own.name; $('category').value = s.category;
@@ -414,7 +431,8 @@ async function renderQueue(live) {
   const items = await allItems();
   if (live) items.forEach((x) => { if (x.id === live.id) x.state = live.state; });
   $('cnt').textContent = items.length;
-  pendingRows = new Set(items.filter((x) => x.edit).map((x) => x.edit.row));
+  pendingRows = new Set(items.filter((x) => x.edit).map((x) => String(x.edit.stamp)));
+  pendingDel = new Set(items.filter((x) => x.del).map((x) => String(x.del.stamp)));
   if (typeof renderDb === 'function' && $('dbList')) renderDb();
   const label = { pending: 'รอส่ง', sending: 'กำลังส่ง...', error: 'ส่งไม่สำเร็จ' };
   const groups = new Map();
@@ -423,9 +441,9 @@ async function renderQueue(live) {
     <br><button class="btn sm" type="button" data-add="${esc(g[0].id)}">＋ เพิ่มป้ายในร้านนี้</button>
     ${g.map((x) => `<div class="sign"><span class="t">${esc(x.data.signLabel)} · ${esc(x.data.category)} · ${esc(x.data.surveyStatus)}
       ${x.data.width ? ` · ${esc(x.data.width)}×${esc(x.data.height)} ซม.` : ''} · ×${esc(x.data.quantity)} ป้าย · ${x.photos.filter(Boolean).length} รูป
-      ${x.edit ? '<span class="tag">แก้ไขรายการเดิม</span>' : ''}<span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
-      <button class="btn alt sm" type="button" data-edit="${esc(x.id)}">แก้ไข</button>
-      <button class="btn red sm" type="button" data-del="${esc(x.id)}">ลบ</button></div>`).join('')}
+      ${x.edit ? '<span class="tag">แก้ไขรายการเดิม</span>' : ''}${x.del ? '<span class="tag error">ลบออกจากระบบ</span>' : ''}<span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
+      ${x.del ? '' : `<button class="btn alt sm" type="button" data-edit="${esc(x.id)}">แก้ไข</button>`}
+      <button class="btn red sm" type="button" data-del="${esc(x.id)}">${x.del ? 'ยกเลิกการลบ' : 'ลบ'}</button></div>`).join('')}
   </div>`).join('') || '<p>ไม่มีรายการค้าง</p>';
 }
 
@@ -456,7 +474,7 @@ $('queue').addEventListener('click', async (e) => {
   const it = await getItem(id);
   if (!it) { renderQueue(); return; }
   if (t.dataset.del) {
-    if (confirm('ลบรายการนี้ออกจากเครื่อง? (ยังไม่ได้ส่งขึ้นระบบ)')) { await delItem(id); renderQueue(); }
+    if (confirm(it.del ? 'ยกเลิกการลบป้ายนี้?' : 'ลบรายการนี้ออกจากเครื่อง? (ยังไม่ได้ส่งขึ้นระบบ)')) { await delItem(id); renderQueue(); }
     return;
   }
   clearForm();
