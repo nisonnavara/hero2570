@@ -27,6 +27,11 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 .ctx button{margin-left:8px;padding:4px 10px;border:0;border-radius:8px;background:#475569;color:#fff}
 .sign{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0 8px}
 .sign span.t{flex:1 1 100%}
+.chip{display:inline-block;margin:6px 6px 0 0;padding:6px 12px;border-radius:99px;border:1.5px solid #9fb8cb;background:#fff;font-size:14px;font-weight:600;color:#12293b}
+.chip.on{background:#0284c7;color:#fff;border-color:#0284c7}
+.sign.done{border-left:4px solid #16a34a;padding-left:8px}
+.sign.todo{border-left:4px solid #f59e0b;padding-left:8px;background:#fffbeb;border-radius:6px}
+.tag.st.ok{background:#bbf7d0;color:#14532d}.tag.st.no{background:#fde68a;color:#78350f}
 .th{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px}
 .th img{width:84px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #9fb8cb;background:#e2e8f0}
 .btn.sm{padding:6px 12px;margin:0;font-size:14px}
@@ -89,6 +94,7 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
   <summary style="font-size:17px;font-weight:700;cursor:pointer;padding:2px 0">ข้อมูลในระบบ <span id="dbCnt" class="tag">0</span></summary>
   <div id="dbInfo" style="font-size:13px;color:#475569">ยังไม่ได้ดึงข้อมูล</div>
   <input id="dbSearch" type="search" placeholder="ค้นหาชื่อร้าน / เจ้าของ / ชื่อป้าย" style="margin-top:8px">
+  <div id="dbChips"></div>
   <button class="btn" id="dbRefresh" type="button">↻ ดึงข้อมูลล่าสุด</button>
   <div id="dbList"></div>
 </details>
@@ -322,7 +328,7 @@ async function syncAll() {
 }
 
 /* ---------- ข้อมูลในระบบ: ดึงมาเก็บในเครื่อง ดู และแก้ไข ---------- */
-let dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
+let dbFilter = '', dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
 async function loadCache() {
   try { const c = await kvGet('list'); if (c) { dbSigns = c.signs || []; dbAt = c.at || 0; } } catch (e) {}
   renderDb();
@@ -348,17 +354,21 @@ function renderDb() {
   $('dbInfo').textContent = dbAt ? `อัปเดตล่าสุด ${when} · ${dbSigns.length} รายการ (เก็บไว้ในเครื่อง ใช้ออฟไลน์ได้)` : 'ยังไม่ได้ดึงข้อมูล — ต่อเน็ตแล้วกด "ดึงข้อมูลล่าสุด"';
   $('dbCnt').textContent = dbSigns.length;
   const groups = new Map();
+  const nDone = dbSigns.filter((x) => x.surveyStatus === 'สำรวจแล้ว').length, nTodo = dbSigns.length - nDone;
+  $('dbChips').innerHTML = [['', `ทั้งหมด ${dbSigns.length}`], ['สำรวจแล้ว', `✓ สำรวจแล้ว ${nDone}`], ['ยังไม่สำรวจ', `⏳ ยังไม่สำรวจ ${nTodo}`]]
+    .map(([f, label]) => `<button type="button" class="chip ${dbFilter === f ? 'on' : ''}" data-f="${f}">${label}</button>`).join('');
   dbSigns.forEach((s) => {
+    if (dbFilter && s.surveyStatus !== dbFilter) return;
     if (q && !(s.shopName + ' ' + s.ownerName + ' ' + s.signLabel).toLowerCase().includes(q)) return;
     const k = shopKey(s);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(s);
   });
   const arr = [...groups.values()].sort((a, b) => Math.max(...b.map((x) => x.row)) - Math.max(...a.map((x) => x.row)));
-  const shown = q ? arr : arr.slice(0, 30);
-  $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)
+  const shown = (q || dbFilter) ? arr : arr.slice(0, 30);
+  $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
-    ${g.map((s) => `<div class="sign"><span class="t">${esc(s.signLabel)} · ${esc(s.category)} · ${esc(s.surveyStatus)}
+    ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${esc(s.signLabel)} · ${esc(s.category)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
       ${(s.urls || []).length ? `<div class="th">${s.urls.map((u) => { const t = thumb(u); return t ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(t)}" alt=""></a>` : ''; }).join('')}</div>` : ''}
@@ -383,6 +393,7 @@ function splitOwner(o) {
   return { prefix: '', name: t, sep: '' };   // ไม่มีคำนำหน้าที่รู้จัก เก็บข้อความเดิมไว้ทั้งก้อน
 }
 $('dbSearch').addEventListener('input', renderDb);
+$('dbChips').addEventListener('click', (e) => { const f = e.target.dataset.f; if (f === undefined) return; dbFilter = f; renderDb(); });
 $('dbRefresh').onclick = () => refreshCache('manual');
 $('dbList').addEventListener('click', async (e) => {
   const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd || t.dataset.dbdel);
