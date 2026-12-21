@@ -64,7 +64,7 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
     <input id="ownerName" required placeholder="ชื่อ-นามสกุล / ชื่อกิจการ">
   </div>
   <div class="r2">
-    <div><label class="l" for="houseNo">บ้านเลขที่</label><input id="houseNo" placeholder="เช่น 123 หรือ 55/2"></div>
+    <div><label class="l" for="houseNo">เลขที่ / อาคาร / ถนน</label><input id="houseNo" placeholder="เลขที่ อาคาร ชั้น ห้อง หมู่บ้าน ถนน"></div>
     <div><label class="l" for="moo">หมู่ที่</label><input id="moo" inputmode="numeric" maxlength="3" placeholder="เช่น 4"></div>
 
   </div>
@@ -150,7 +150,7 @@ function splitLabel(raw) {   // อ่านได้ทั้งรูปแบ
 }
 function composeLabel(label, house, moo, tail) {
   const suffix = norm(String(tail || '').replace(/[()]/g, ' ')) || ADDR_SUFFIX;
-  const hn = norm([norm(house), cleanMoo(moo) ? 'ม.' + cleanMoo(moo) : ''].filter(Boolean).join(' '));
+  const hn = norm([norm(String(house || '').replace(/[()]/g, ' ')), cleanMoo(moo) ? 'ม.' + cleanMoo(moo) : ''].filter(Boolean).join(' '));
   const addr = hn ? `${hn} ${suffix}` : suffix;
   return norm(label) ? `${norm(label)} (${addr})` : `(${addr})`;
 }
@@ -251,7 +251,7 @@ $('status').addEventListener('change', () => {
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const loc = getLoc();
-  if (loc.tail && !/^(ต\.|ตำบล|แขวง)/.test(loc.tail)) { $('msg').innerHTML = '<span class="err">ที่อยู่ต้องขึ้นต้นด้วย ต. ตำบล หรือ แขวง</span>'; $('addrTail').focus(); return; }
+  if (loc.tail && !/(ต\.|ตำบล|แขวง)/.test(loc.tail)) { $('msg').innerHTML = '<span class="err">ช่องนี้ต้องมี ต. ตำบล หรือ แขวง</span>'; $('addrTail').focus(); return; }
   { const hs = splitAddr(loc.house); loc.house = hs.house; loc.moo = loc.moo || hs.moo; }   // พิมพ์ "123 ม.4" ในช่องบ้านเลขที่ ก็แยกหมู่ให้เอง
   if (!loc.house && !loc.moo) { $('msg').innerHTML = '<span class="err">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง</span>'; $('houseNo').focus(); return; }
   if (!loc.label && !editMeta && !editingId) { $('msg').innerHTML = '<span class="err">กรอกชื่อป้าย / จุดติดตั้ง</span>'; $('signLabel').focus(); return; }
