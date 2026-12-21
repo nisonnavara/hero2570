@@ -120,7 +120,8 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const shopKey = (d) => (norm(d.shopName) + '__' + norm(d.ownerName)).toLowerCase();
+const squashKey = (s) => String(s || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').replace(/เเ/g, 'แ').toLowerCase();
+const shopKey = (d) => squashKey(d.shopName) + '__' + squashKey(d.ownerName);
 const cfg = () => { try { return JSON.parse(localStorage.getItem('cfg') || '{}'); } catch (e) { return {}; } };
 
 /* ---------- ที่อยู่ป้าย: บ้านเลขที่ + หมู่ + ชื่อป้าย (เก็บรูปแบบเดียวกับหน้าเว็บ) ---------- */
@@ -451,6 +452,7 @@ function renderDb() {
   const shown = (q || dbFilter || dbMoo) ? arr : arr.slice(0, 30);
   $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
+    <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ</button>
     ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${labelHtml(s.signLabel)} · ${esc(s.category)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
@@ -478,6 +480,22 @@ $('dbSearch').addEventListener('input', renderDb);
 $('dbChips').addEventListener('click', (e) => { const f = e.target.dataset.f; if (f === undefined) return; dbFilter = f; renderDb(); });
 $('dbMoos').addEventListener('click', (e) => { const m = e.target.dataset.m; if (m === undefined) return; dbMoo = m; renderDb(); });
 $('dbRefresh').onclick = () => refreshCache('manual');
+$('dbList').addEventListener('click', async (e) => {   // แก้ชื่อร้าน/เจ้าของทุกป้ายในครั้งเดียว (ต้องต่อเน็ต)
+  const row = +e.target.dataset.dbren;
+  const s = row && dbSigns.find((x) => x.row === row);
+  if (!s) return;
+  if (!navigator.onLine) return alert('การแก้ชื่อร้านต้องต่ออินเทอร์เน็ต');
+  if ((await allItems()).length) return alert('กรุณาส่งรายการที่รอส่งให้หมดก่อน แล้วค่อยแก้ชื่อร้าน');
+  const name = prompt('ชื่อร้าน (เปลี่ยนทุกป้ายของร้านนี้)', s.shopName);
+  if (name === null) return;
+  const owner = prompt('ชื่อเจ้าของ (รวมคำนำหน้า)', s.ownerName);
+  if (owner === null) return;
+  try {
+    const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner });
+    await refreshCache(true);
+    alert(`แก้แล้ว ${r.count} รายการ`);
+  } catch (err) { alert('แก้ไม่สำเร็จ: ' + err.message); }
+});
 $('dbList').addEventListener('click', async (e) => {
   const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd || t.dataset.dbdel);
   if (!row) return;
