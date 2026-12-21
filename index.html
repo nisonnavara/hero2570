@@ -66,8 +66,10 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
   <div class="r2">
     <div><label class="l" for="houseNo">บ้านเลขที่</label><input id="houseNo" placeholder="เช่น 123 หรือ 55/2"></div>
     <div><label class="l" for="moo">หมู่ที่</label><input id="moo" inputmode="numeric" maxlength="3" placeholder="เช่น 4"></div>
+
   </div>
-  <div class="hint">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง · ระบบเติม "ต.บัวสลี อ.แม่ลาว จ.เชียงราย 57250" ต่อท้ายให้เหมือนหน้าเว็บ</div>
+    <label class="l" for="addrTail">ตำบล อำเภอ จังหวัด รหัสไปรษณีย์</label><input id="addrTail" value="ต.บัวสลี อ.แม่ลาว จ.เชียงราย 57250">
+  <div class="hint">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง · ขึ้นตำบลบัวสลีให้ก่อนเสมอ ถ้าอยู่ที่อื่นแก้ได้</div>
   <label class="l" for="signLabel">ชื่อป้าย / จุดติดตั้ง *</label><input id="signLabel" placeholder="เช่น ป้ายหน้าร้าน, ป้ายเสาใหญ่">
   <div class="r2">
     <div><label class="l" for="category">หมวดป้าย *</label>
@@ -139,16 +141,17 @@ function splitAddr(addr) {   // "123 ม.4" -> { house: "123", moo: "4" } (ข�
 }
 function splitLabel(raw) {   // อ่านได้ทั้งรูปแบบเว็บ และแถวเก่าที่แอปรุ่นก่อนบันทึกเป็น "12 ม.12 ต.บัวสลี"
   const t = norm(raw);
-  const m = t.match(/^(.*?)\s*\(([^()]*ต\.\s*บัวสลี[^()]*)\)\s*$/);
-  if (m) { const a = splitAddr(m[2].replace(ADDR_TOKENS, ' ')); return { label: m[1].trim(), house: a.house, moo: a.moo }; }
+  const m = t.match(/^(.*?)\s*\(([^()]*?)\s*((?:ต\.|ตำบล|แขวง)[^()]*)\)\s*$/);
+  if (m) { const a = splitAddr(m[2]); return { label: m[1].trim(), house: a.house, moo: a.moo, tail: m[3].replace(ADDR_TOKENS, '').trim() ? m[3].trim() : ADDR_SUFFIX }; }
   const a = toArabic(t);
   if (/^(?:\d|ม\.?\s*\d|หมู่)/.test(a)) { const x = splitAddr(t.replace(ADDR_TOKENS, ' ')); return { label: '', house: x.house, moo: x.moo }; }
   const mm = a.match(MOO_RE);
   return { label: t, house: '', moo: mm ? String(parseInt(mm[2], 10)) : '' };
 }
-function composeLabel(label, house, moo) {
+function composeLabel(label, house, moo, tail) {
+  const suffix = norm(String(tail || '').replace(/[()]/g, ' ')) || ADDR_SUFFIX;
   const hn = norm([norm(house), cleanMoo(moo) ? 'ม.' + cleanMoo(moo) : ''].filter(Boolean).join(' '));
-  const addr = hn ? `${hn} ${ADDR_SUFFIX}` : ADDR_SUFFIX;
+  const addr = hn ? `${hn} ${suffix}` : suffix;
   return norm(label) ? `${norm(label)} (${addr})` : `(${addr})`;
 }
 const addrText = (p) => [p.house, p.moo ? 'ม.' + p.moo : ''].filter(Boolean).join(' ');
@@ -159,7 +162,7 @@ function ownerNameFor(shopName, prefix, name) {
   const hit = dbSigns.find((x) => norm(x.shopName).toLowerCase() === shop && squash(x.ownerName) === want);
   return hit ? norm(hit.ownerName) : norm(prefix + ' ' + name);
 }
-const getLoc = () => ({ label: norm($('signLabel').value), house: norm($('houseNo').value), moo: cleanMoo($('moo').value) });
+const getLoc = () => ({ label: norm($('signLabel').value), house: norm($('houseNo').value), moo: cleanMoo($('moo').value), tail: norm($('addrTail').value) });
 
 /* ---------- เก็บคิวในเครื่อง (IndexedDB) ---------- */
 const dbp = new Promise((ok, no) => {
@@ -248,6 +251,7 @@ $('status').addEventListener('change', () => {
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const loc = getLoc();
+  if (loc.tail && !/^(ต\.|ตำบล|แขวง)/.test(loc.tail)) { $('msg').innerHTML = '<span class="err">ที่อยู่ต้องขึ้นต้นด้วย ต. ตำบล หรือ แขวง</span>'; $('addrTail').focus(); return; }
   { const hs = splitAddr(loc.house); loc.house = hs.house; loc.moo = loc.moo || hs.moo; }   // พิมพ์ "123 ม.4" ในช่องบ้านเลขที่ ก็แยกหมู่ให้เอง
   if (!loc.house && !loc.moo) { $('msg').innerHTML = '<span class="err">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง</span>'; $('houseNo').focus(); return; }
   if (!loc.label && !editMeta && !editingId) { $('msg').innerHTML = '<span class="err">กรอกชื่อป้าย / จุดติดตั้ง</span>'; $('signLabel').focus(); return; }
@@ -265,7 +269,7 @@ $('f').addEventListener('submit', async (e) => {
     data: {
       shopName: norm($('shopName').value),
       ownerName: ownerNameFor($('shopName').value, $('prefix').value, $('ownerName').value),
-      signLabel: composeLabel(loc.label, loc.house, loc.moo),
+      signLabel: composeLabel(loc.label, loc.house, loc.moo, loc.tail),
       signType: $('signType').value,
       width: $('width').value, height: $('height').value,
       sideCount: $('sides').value, category: $('category').value,
@@ -452,7 +456,7 @@ function renderDb() {
   const shown = (q || dbFilter || dbMoo) ? arr : arr.slice(0, 30);
   $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
-    <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ/ที่อยู่</button>
+    <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ</button>
     ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${labelHtml(s.signLabel)} · ${esc(s.category)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
@@ -491,12 +495,7 @@ $('dbList').addEventListener('click', async (e) => {   // แก้ชื่อ�
   const owner = prompt('ชื่อเจ้าของ (รวมคำนำหน้า)', s.ownerName);
   if (owner === null) return;
   try {
-    const p = dbSigns.filter((x) => shopKey(x) === shopKey(s)).sort((a, b) => b.row - a.row).map((x) => splitLabel(x.signLabel)).find((a) => a.house || a.moo);
-    const usual = p ? [p.house, p.moo ? 'ม.' + p.moo : '', ADDR_SUFFIX].filter(Boolean).join(' ') : '';
-    let address = prompt('ที่อยู่ (แก้ได้ ถ้าไม่เปลี่ยนให้กดตกลง)', s.companyAddress || usual);
-    if (address === null) return;
-    if (address.trim() === usual) address = '';   // ไม่ได้เปลี่ยน = ใช้ที่อยู่เดิมต่อไป
-    const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner, companyAddress: address });
+    const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner });
     await refreshCache(true);
     alert(`แก้แล้ว ${r.count} รายการ`);
   } catch (err) { alert('แก้ไม่สำเร็จ: ' + err.message); }
@@ -528,7 +527,7 @@ $('dbList').addEventListener('click', async (e) => {
   if (t.dataset.dbedit) {
     editMeta = { row: s.row, stamp: s.stamp };
     $('status').value = s.surveyStatus; $('qty').value = s.quantity;
-    { const a = splitLabel(s.signLabel); $('signLabel').value = a.label; $('houseNo').value = a.house; $('moo').value = a.moo; }
+    { const a = splitLabel(s.signLabel); $('signLabel').value = a.label; $('houseNo').value = a.house; $('moo').value = a.moo; $('addrTail').value = a.tail || ADDR_SUFFIX; }
     $('signType').value = s.signType || '';
     $('width').value = s.width || ''; $('height').value = s.height || '';
     $('sides').value = String(Math.min(Math.max(s.sideCount, 1), 4));
@@ -575,10 +574,11 @@ function ownerParts(it) {
   }
   return { prefix: 'อื่นๆ', ownerName: o };
 }
-function fillShopFields(it) {
+function fillShopFields(it, editingAddr) {
   const p = ownerParts(it), a = splitLabel(it.data.signLabel);
   ensurePrefix(p.prefix); $('shopName').value = it.data.shopName;
   $('ownerName').value = p.ownerName; $('houseNo').value = a.house; $('moo').value = a.moo;
+  $('addrTail').value = (editingAddr && a.tail) || ADDR_SUFFIX;
   $('category').value = it.data.category;
 }
 function clearForm() {
@@ -598,7 +598,7 @@ $('queue').addEventListener('click', async (e) => {
     return;
   }
   clearForm();
-  fillShopFields(it);
+  fillShopFields(it, !!t.dataset.edit);
   if (t.dataset.edit) {
     editingId = id;
     $('signLabel').value = splitLabel(it.data.signLabel).label;
