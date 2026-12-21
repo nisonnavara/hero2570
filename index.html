@@ -452,7 +452,7 @@ function renderDb() {
   const shown = (q || dbFilter || dbMoo) ? arr : arr.slice(0, 30);
   $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
-    <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ</button>
+    <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ/ที่อยู่</button>
     ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${labelHtml(s.signLabel)} · ${esc(s.category)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
@@ -491,7 +491,9 @@ $('dbList').addEventListener('click', async (e) => {   // แก้ชื่อ�
   const owner = prompt('ชื่อเจ้าของ (รวมคำนำหน้า)', s.ownerName);
   if (owner === null) return;
   try {
-    const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner });
+    const address = prompt('ที่อยู่บริษัท กรอกเฉพาะร้านที่อยู่ที่อื่น (เว้นว่าง = ใช้ที่อยู่เดิม)', s.companyAddress || '');
+    if (address === null) return;
+    const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner, companyAddress: address });
     await refreshCache(true);
     alert(`แก้แล้ว ${r.count} รายการ`);
   } catch (err) { alert('แก้ไม่สำเร็จ: ' + err.message); }
