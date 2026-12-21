@@ -491,8 +491,11 @@ $('dbList').addEventListener('click', async (e) => {   // แก้ชื่อ�
   const owner = prompt('ชื่อเจ้าของ (รวมคำนำหน้า)', s.ownerName);
   if (owner === null) return;
   try {
-    const address = prompt('ที่อยู่บริษัท กรอกเฉพาะร้านที่อยู่ที่อื่น (เว้นว่าง = ใช้ที่อยู่เดิม)', s.companyAddress || '');
+    const p = dbSigns.filter((x) => shopKey(x) === shopKey(s)).sort((a, b) => b.row - a.row).map((x) => splitLabel(x.signLabel)).find((a) => a.house || a.moo);
+    const usual = p ? [p.house, p.moo ? 'ม.' + p.moo : '', ADDR_SUFFIX].filter(Boolean).join(' ') : '';
+    let address = prompt('ที่อยู่ (แก้ได้ ถ้าไม่เปลี่ยนให้กดตกลง)', s.companyAddress || usual);
     if (address === null) return;
+    if (address.trim() === usual) address = '';   // ไม่ได้เปลี่ยน = ใช้ที่อยู่เดิมต่อไป
     const r = await api({ action: 'rename', oldKey: shopKey(s), shopName: name, ownerName: owner, companyAddress: address });
     await refreshCache(true);
     alert(`แก้แล้ว ${r.count} รายการ`);
