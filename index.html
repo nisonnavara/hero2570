@@ -35,6 +35,8 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 .th{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px}
 .th img{width:84px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #9fb8cb;background:#e2e8f0}
 .btn.sm{padding:6px 12px;margin:0;font-size:14px}
+.hint{font-size:13px;color:#475569;margin-top:4px}
+.tag.ad{background:#dbeafe;color:#1e3a8a}
 .slot{border:1.5px dashed #7bb4d8;border-radius:12px;padding:10px;margin-top:10px}
 .slot img{display:block;max-width:100%;max-height:200px;margin-top:8px;border-radius:8px}
 .btn{display:inline-block;background:#0284c7;color:#fff;border-radius:10px;padding:10px 14px;margin:6px 8px 0 0;font-weight:600;border:0;font-size:15px}
@@ -61,7 +63,12 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
     <select id="prefix"><option>นางสาว</option><option>บริษัท</option><option>หจก.</option><option>นาย</option><option>นาง</option><option>ร้าน</option><option>อื่นๆ</option></select>
     <input id="ownerName" required placeholder="ชื่อ-นามสกุล / ชื่อกิจการ">
   </div>
-  <label class="l" for="signLabel">ชื่อป้าย / จุดติดตั้ง *</label><input id="signLabel" required placeholder="เช่น 12 ม.12 ต.บัวสลี">
+  <div class="r2">
+    <div><label class="l" for="houseNo">บ้านเลขที่</label><input id="houseNo" placeholder="เช่น 123 หรือ 55/2"></div>
+    <div><label class="l" for="moo">หมู่ที่</label><input id="moo" inputmode="numeric" maxlength="3" placeholder="เช่น 4"></div>
+  </div>
+  <div class="hint">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง · ระบบเติม "ต.บัวสลี อ.แม่ลาว จ.เชียงราย 57250" ต่อท้ายให้เหมือนหน้าเว็บ</div>
+  <label class="l" for="signLabel">ชื่อป้าย / จุดติดตั้ง *</label><input id="signLabel" placeholder="เช่น ป้ายหน้าร้าน, ป้ายเสาใหญ่">
   <div class="r2">
     <div><label class="l" for="category">หมวดป้าย *</label>
       <select id="category"><option>ป้ายหน้าร้าน</option><option>ป้ายข้างทาง</option></select></div>
@@ -95,6 +102,9 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
   <div id="dbInfo" style="font-size:13px;color:#475569">ยังไม่ได้ดึงข้อมูล</div>
   <input id="dbSearch" type="search" placeholder="ค้นหาชื่อร้าน / เจ้าของ / ชื่อป้าย" style="margin-top:8px">
   <div id="dbChips"></div>
+  <div class="hint" style="margin-top:10px">ดูตามหมู่ (ตัวเลขในวงเล็บ = จำนวนป้าย)</div>
+  <div id="dbMoos"></div>
+  <div id="dbSum" style="margin-top:8px;font-weight:600"></div>
   <button class="btn" id="dbRefresh" type="button">↻ ดึงข้อมูลล่าสุด</button>
   <div id="dbList"></div>
 </details>
@@ -112,6 +122,43 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const shopKey = (d) => (norm(d.shopName) + '__' + norm(d.ownerName)).toLowerCase();
 const cfg = () => { try { return JSON.parse(localStorage.getItem('cfg') || '{}'); } catch (e) { return {}; } };
+
+/* ---------- ที่อยู่ป้าย: บ้านเลขที่ + หมู่ + ชื่อป้าย (เก็บรูปแบบเดียวกับหน้าเว็บ) ---------- */
+// ใน Sheet เก็บเป็น  ชื่อป้าย (บ้านเลขที่ ม.หมู่ ต.บัวสลี อ.แม่ลาว จ.เชียงราย 57250)  ต้องตรงกับ FIXED_ADDRESS_SUFFIX ในหน้าเว็บ
+const ADDR_SUFFIX = 'ต.บัวสลี อ.แม่ลาว จ.เชียงราย 57250';
+const ADDR_TOKENS = /ต\.\s*บัวสลี|อ\.\s*แม่ลาว|จ\.\s*เชียงราย|57250/g;
+const toArabic = (s) => String(s ?? '').replace(/[๐-๙]/g, (d) => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d));
+const MOO_RE = /(^|[^ก-๙])(?:ม\.?|หมู่ที่|หมู่)\s*(\d{1,3})(?!\d)/;
+const cleanMoo = (v) => { const n = parseInt(toArabic(v).replace(/\D/g, ''), 10); return n > 0 ? String(n) : ''; };
+function splitAddr(addr) {   // "123 ม.4" -> { house: "123", moo: "4" } (ข้อความอื่นที่ติดมาด้วยยังอยู่ในช่องบ้านเลขที่ ไม่หาย)
+  const t = norm(addr), m = toArabic(t).match(MOO_RE);
+  if (!m) return { house: t, moo: '' };
+  const start = m.index + m[1].length, end = m.index + m[0].length;
+  return { house: norm(t.slice(0, start) + ' ' + t.slice(end)), moo: String(parseInt(m[2], 10)) };
+}
+function splitLabel(raw) {   // อ่านได้ทั้งรูปแบบเว็บ และแถวเก่าที่แอปรุ่นก่อนบันทึกเป็น "12 ม.12 ต.บัวสลี"
+  const t = norm(raw);
+  const m = t.match(/^(.*?)\s*\(([^()]*ต\.\s*บัวสลี[^()]*)\)\s*$/);
+  if (m) { const a = splitAddr(m[2].replace(ADDR_TOKENS, ' ')); return { label: m[1].trim(), house: a.house, moo: a.moo }; }
+  const a = toArabic(t);
+  if (/^(?:\d|ม\.?\s*\d|หมู่)/.test(a)) { const x = splitAddr(t.replace(ADDR_TOKENS, ' ')); return { label: '', house: x.house, moo: x.moo }; }
+  const mm = a.match(MOO_RE);
+  return { label: t, house: '', moo: mm ? String(parseInt(mm[2], 10)) : '' };
+}
+function composeLabel(label, house, moo) {
+  const hn = norm([norm(house), cleanMoo(moo) ? 'ม.' + cleanMoo(moo) : ''].filter(Boolean).join(' '));
+  const addr = hn ? `${hn} ${ADDR_SUFFIX}` : ADDR_SUFFIX;
+  return norm(label) ? `${norm(label)} (${addr})` : `(${addr})`;
+}
+const addrText = (p) => [p.house, p.moo ? 'ม.' + p.moo : ''].filter(Boolean).join(' ');
+const labelHtml = (raw) => { const p = splitLabel(raw), ad = addrText(p); return esc(p.label || 'ไม่มีชื่อป้าย') + (ad ? ` <span class="tag ad">📍 ${esc(ad)}</span>` : ''); };
+// ชื่อเจ้าของ: ถ้าร้านนี้มีเจ้าของคนนี้อยู่ในระบบแล้ว ใช้ข้อความเดิมเป๊ะ (มี/ไม่มีเว้นวรรคหลังคำนำหน้า) ร้านจะได้ไม่แตกเป็นหลายกลุ่ม ไม่งั้นใช้ "คำนำหน้า ชื่อ" เหมือนหน้าเว็บ
+function ownerNameFor(shopName, prefix, name) {
+  const squash = (x) => String(x || '').replace(/\s+/g, ''), want = squash(prefix + name), shop = norm(shopName).toLowerCase();
+  const hit = dbSigns.find((x) => norm(x.shopName).toLowerCase() === shop && squash(x.ownerName) === want);
+  return hit ? norm(hit.ownerName) : norm(prefix + ' ' + name);
+}
+const getLoc = () => ({ label: norm($('signLabel').value), house: norm($('houseNo').value), moo: cleanMoo($('moo').value) });
 
 /* ---------- เก็บคิวในเครื่อง (IndexedDB) ---------- */
 const dbp = new Promise((ok, no) => {
@@ -138,8 +185,7 @@ const delItem = (id) => tx('readwrite', (s) => s.delete(id));
 const getItem = (id) => tx('readonly', (s) => s.get(id));
 const allItems = async () => (await tx('readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
 let editingId = null, sendingId = null;
-let editMeta = null;   // เมื่อแก้ไขรายการที่มีอยู่ในระบบ: { row, stamp, sep }
-let sepOverride = null; // รูปแบบเว้นวรรคชื่อเจ้าของ เมื่อเพิ่มป้ายให้ร้านที่มีอยู่ในระบบแล้ว
+let editMeta = null;   // เมื่อแก้ไขรายการที่มีอยู่ในระบบ: { row, stamp }
 let kept = [];         // ลิงก์รูปเดิมในระบบ (ใช้เมื่อไม่ได้ถ่ายใหม่)
 const thumb = (u) => { const m = String(u || '').match(/[-\w]{25,}/); return m ? `https://drive.google.com/thumbnail?id=${m[0]}&sz=w400` : ''; };
 
@@ -200,6 +246,10 @@ $('status').addEventListener('change', () => {
 /* ---------- บันทึกลงคิว ---------- */
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const loc = getLoc();
+  { const hs = splitAddr(loc.house); loc.house = hs.house; loc.moo = loc.moo || hs.moo; }   // พิมพ์ "123 ม.4" ในช่องบ้านเลขที่ ก็แยกหมู่ให้เอง
+  if (!loc.house && !loc.moo) { $('msg').innerHTML = '<span class="err">กรอกบ้านเลขที่หรือหมู่อย่างน้อย 1 ช่อง</span>'; $('houseNo').focus(); return; }
+  if (!loc.label && !editMeta && !editingId) { $('msg').innerHTML = '<span class="err">กรอกชื่อป้าย / จุดติดตั้ง</span>'; $('signLabel').focus(); return; }
   const surveyed = $('status').value === 'สำรวจแล้ว', n = slots();
   const list = Array.from({ length: n }, (_, i) => photos[i] || null);
   if (surveyed && list.some((p, i) => !p && !kept[i])) {
@@ -207,22 +257,20 @@ $('f').addEventListener('submit', async (e) => {
     return;
   }
   // รักษารูปแบบชื่อเจ้าของเดิม (มี/ไม่มีเว้นวรรคหลังคำนำหน้า) ไม่ให้ร้านแตกเป็นหลายกลุ่มในระบบ
-  const sep = editMeta ? (editMeta.sep || '') : (sepOverride == null ? ' ' : sepOverride);
   const item = {
     id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
     createdAt: Date.now(),
     state: 'pending', err: '',
     data: {
       shopName: norm($('shopName').value),
-      ownerName: norm($('prefix').value + sep + $('ownerName').value),
-      signLabel: norm($('signLabel').value),
+      ownerName: ownerNameFor($('shopName').value, $('prefix').value, $('ownerName').value),
+      signLabel: composeLabel(loc.label, loc.house, loc.moo),
       signType: $('signType').value,
       width: $('width').value, height: $('height').value,
       sideCount: $('sides').value, category: $('category').value,
       surveyStatus: $('status').value, quantity: $('qty').value
     },
     form: { prefix: $('prefix').value, ownerName: $('ownerName').value },
-    sep: sep,
     photos: list,
     urls: list.map((p, i) => (p ? null : (kept[i] || null))),   // ช่องที่ไม่ได้ถ่ายใหม่ ใช้ลิงก์รูปเดิม
     edit: editMeta ? Object.assign({}, editMeta) : null
@@ -236,14 +284,12 @@ $('f').addEventListener('submit', async (e) => {
     }
     editingId = null;
   }
-  const wasEdit = !!editMeta;
   editMeta = null;
   await putItem(item);
   const more = e.submitter && e.submitter.value === 'more';
   const keep = { prefix: $('prefix').value, shopName: $('shopName').value, ownerName: $('ownerName').value,
-    signLabel: wasEdit ? '' : $('signLabel').value, category: $('category').value };
+    houseNo: loc.house, moo: loc.moo, category: $('category').value };   // เพิ่มป้ายต่อ: คงบ้านเลขที่/หมู่ไว้ ล้างชื่อป้าย (เหมือนหน้าเว็บ)
   $('f').reset(); photos = []; kept = [];
-  sepOverride = more ? sep : null;
   $('category').value = keep.category;
   rememberShop(keep);
   if (more) {
@@ -262,22 +308,48 @@ $('f').addEventListener('submit', async (e) => {
 
 /* ---------- จำร้านที่เคยกรอก (พิมพ์ชื่อแล้วเติมข้อมูลให้) ---------- */
 const recents = () => { try { return JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) { return []; } };
-function rememberShop(s) {
-  const k = shopKey(s);
-  const list = recents().filter((r) => shopKey(r) !== k);
-  list.unshift({ prefix: s.prefix, shopName: norm(s.shopName), ownerName: norm(s.ownerName), signLabel: norm(s.signLabel) });
-  localStorage.setItem('recent', JSON.stringify(list.slice(0, 50)));
+function rememberShop(r) {
+  try {
+    const k = shopKey(r);
+    const list = recents().filter((x) => shopKey(x) !== k);
+    list.unshift({ prefix: r.prefix, shopName: norm(r.shopName), ownerName: norm(r.ownerName), houseNo: norm(r.houseNo), moo: cleanMoo(r.moo) });
+    localStorage.setItem('recent', JSON.stringify(list.slice(0, 300)));
+  } catch (e) {}
   fillShops();
 }
-function fillShops() {
-  $('shops').innerHTML = recents().map((r) => `<option value="${esc(r.shopName)}"></option>`).join('');
+function fillShops() {   // รายชื่อร้านที่แนะนำ = ร้านที่กรอกในเครื่องนี้ + ร้านทั้งหมดที่ดึงมาจากระบบ
+  const seen = new Set(), names = [];
+  const add = (n) => { n = norm(n); const k = n.toLowerCase(); if (n && !seen.has(k)) { seen.add(k); names.push(n); } };
+  recents().forEach((r) => add(r.shopName));
+  dbSigns.forEach((x) => add(x.shopName));
+  $('shops').innerHTML = names.map((n) => `<option value="${esc(n)}"></option>`).join('');
 }
-$('shopName').addEventListener('change', () => {
-  const r = recents().find((x) => norm(x.shopName).toLowerCase() === norm($('shopName').value).toLowerCase());
-  if (r && !$('ownerName').value) {
-    $('prefix').value = r.prefix; $('ownerName').value = r.ownerName; $('signLabel').value = r.signLabel;
+function findShopInfo(name) {
+  const n = norm(name).toLowerCase();
+  if (!n) return null;
+  const r = recents().find((x) => norm(x.shopName).toLowerCase() === n);
+  if (r) {
+    const a = (r.houseNo !== undefined || r.moo !== undefined) ? { house: r.houseNo || '', moo: r.moo || '' } : splitLabel(r.signLabel || '');
+    return { prefix: r.prefix, ownerName: r.ownerName, house: a.house, moo: a.moo };
   }
-});
+  const hits = dbSigns.filter((x) => norm(x.shopName).toLowerCase() === n).sort((a, b) => b.row - a.row);
+  if (!hits.length) return null;
+  const o = splitOwner(hits[0].ownerName);
+  const a = hits.map((x) => splitLabel(x.signLabel)).find((x) => x.house || x.moo) || { house: '', moo: '' };
+  return { prefix: o.prefix, ownerName: o.name, house: a.house, moo: a.moo };
+}
+function autofillShop() {   // เติมเจ้าของ + บ้านเลขที่/หมู่ ให้ร้านที่เคยมี เฉพาะช่องที่ยังว่าง
+  if (editMeta || editingId) return;
+  const info = findShopInfo($('shopName').value);
+  if (!info) return;
+  if (!norm($('ownerName').value)) {
+    ensurePrefix(info.prefix); $('ownerName').value = info.ownerName;
+  }
+  if (!norm($('houseNo').value) && !norm($('moo').value)) { $('houseNo').value = info.house; $('moo').value = info.moo; }
+}
+$('shopName').addEventListener('change', autofillShop);
+// เลือกชื่อร้านจากรายการแนะนำ: บางเครื่องส่งแค่ input (ไม่ส่ง change ทันที) จึงดักด้วย แต่ไม่เติมตอนกำลังพิมพ์ทีละตัวอักษร
+$('shopName').addEventListener('input', (e) => { if (!e.inputType || e.inputType === 'insertReplacementText') autofillShop(); });
 
 /* ---------- ส่งขึ้นระบบ ---------- */
 async function api(body) {
@@ -328,10 +400,10 @@ async function syncAll() {
 }
 
 /* ---------- ข้อมูลในระบบ: ดึงมาเก็บในเครื่อง ดู และแก้ไข ---------- */
-let dbFilter = '', dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
+let dbFilter = '', dbMoo = '', dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
 async function loadCache() {
   try { const c = await kvGet('list'); if (c) { dbSigns = c.signs || []; dbAt = c.at || 0; } } catch (e) {}
-  renderDb();
+  fillShops(); renderDb();
 }
 async function refreshCache(force) {
   if (refreshing) return;
@@ -346,29 +418,40 @@ async function refreshCache(force) {
     $('dbInfo').innerHTML = `<span class="err">ดึงข้อมูลไม่สำเร็จ: ${esc(err.message)}</span>`;
     refreshing = false; return;
   }
-  refreshing = false; renderDb();
+  refreshing = false; fillShops(); renderDb();
 }
+const signQty = (x) => parseInt(x.quantity, 10) || 1;
+const sumQty = (rs) => rs.reduce((a, r) => a + signQty(r.s), 0);
 function renderDb() {
   const q = norm($('dbSearch').value).toLowerCase();
   const when = dbAt ? new Date(dbAt).toLocaleString('th-TH') : '';
-  $('dbInfo').textContent = dbAt ? `อัปเดตล่าสุด ${when} · ${dbSigns.length} รายการ (เก็บไว้ในเครื่อง ใช้ออฟไลน์ได้)` : 'ยังไม่ได้ดึงข้อมูล — ต่อเน็ตแล้วกด "ดึงข้อมูลล่าสุด"';
-  $('dbCnt').textContent = dbSigns.length;
-  const groups = new Map();
-  const nDone = dbSigns.filter((x) => x.surveyStatus === 'สำรวจแล้ว').length, nTodo = dbSigns.length - nDone;
-  $('dbChips').innerHTML = [['', `ทั้งหมด ${dbSigns.length}`], ['สำรวจแล้ว', `✓ สำรวจแล้ว ${nDone}`], ['ยังไม่สำรวจ', `⏳ ยังไม่สำรวจ ${nTodo}`]]
+  const rows = dbSigns.map((x) => ({ s: x, moo: splitLabel(x.signLabel).moo || '-' }));
+  const isDone = (r) => r.s.surveyStatus === 'สำรวจแล้ว';
+  const total = sumQty(rows), nDone = sumQty(rows.filter(isDone));
+  $('dbInfo').textContent = dbAt ? `อัปเดตล่าสุด ${when} · ${total} ป้าย (${dbSigns.length} รายการ) · เก็บไว้ในเครื่อง ใช้ออฟไลน์ได้` : 'ยังไม่ได้ดึงข้อมูล — ต่อเน็ตแล้วกด "ดึงข้อมูลล่าสุด"';
+  $('dbCnt').textContent = total;
+  $('dbChips').innerHTML = [['', `ทั้งหมด ${total}`], ['สำรวจแล้ว', `✓ สำรวจแล้ว ${nDone}`], ['ยังไม่สำรวจ', `⏳ ยังไม่สำรวจ ${total - nDone}`]]
     .map(([f, label]) => `<button type="button" class="chip ${dbFilter === f ? 'on' : ''}" data-f="${f}">${label}</button>`).join('');
-  dbSigns.forEach((s) => {
-    if (dbFilter && s.surveyStatus !== dbFilter) return;
-    if (q && !(s.shopName + ' ' + s.ownerName + ' ' + s.signLabel).toLowerCase().includes(q)) return;
-    const k = shopKey(s);
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(s);
-  });
+  // กรองตามสถานะ + คำค้น แล้วนับจำนวนป้ายแยกตามหมู่
+  const base = rows.filter((r) => (!dbFilter || r.s.surveyStatus === dbFilter) && (!q || (r.s.shopName + ' ' + r.s.ownerName + ' ' + r.s.signLabel).toLowerCase().includes(q)));
+  const perMoo = new Map();
+  base.forEach((r) => perMoo.set(r.moo, (perMoo.get(r.moo) || 0) + signQty(r.s)));
+  if (dbMoo && !perMoo.has(dbMoo)) perMoo.set(dbMoo, 0);
+  const mooKeys = [...perMoo.keys()].filter((k) => k !== '-').sort((a, b) => a - b);
+  if (perMoo.has('-')) mooKeys.push('-');
+  const mooName = (m) => (m === '' ? 'ทุกหมู่' : m === '-' ? 'ไม่ระบุหมู่' : 'หมู่ ' + m);
+  $('dbMoos').innerHTML = [['', sumQty(base)], ...mooKeys.map((k) => [k, perMoo.get(k)])]
+    .map(([m, n]) => `<button type="button" class="chip ${dbMoo === m ? 'on' : ''}" data-m="${esc(m)}">${mooName(m)} (${n})</button>`).join('');
+  const sel = base.filter((r) => !dbMoo || r.moo === dbMoo);
+  const selAll = sumQty(sel), selDone = sumQty(sel.filter(isDone));
+  $('dbSum').textContent = dbAt ? `${mooName(dbMoo)}: ${selAll} ป้าย · ${new Set(sel.map((r) => shopKey(r.s))).size} ร้าน · สำรวจแล้ว ${selDone} · ยังไม่สำรวจ ${selAll - selDone}` : '';
+  const groups = new Map();
+  sel.forEach((r) => { const k = shopKey(r.s); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r.s); });
   const arr = [...groups.values()].sort((a, b) => Math.max(...b.map((x) => x.row)) - Math.max(...a.map((x) => x.row)));
-  const shown = (q || dbFilter) ? arr : arr.slice(0, 30);
+  const shown = (q || dbFilter || dbMoo) ? arr : arr.slice(0, 30);
   $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
-    ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${esc(s.signLabel)} · ${esc(s.category)}
+    ${g.map((s) => `<div class="sign ${s.surveyStatus === 'สำรวจแล้ว' ? 'done' : 'todo'}"><span class="t"><span class="tag st ${s.surveyStatus === 'สำรวจแล้ว' ? 'ok' : 'no'}">${s.surveyStatus === 'สำรวจแล้ว' ? '✓ สำรวจแล้ว' : '⏳ ยังไม่สำรวจ'}</span> ${labelHtml(s.signLabel)} · ${esc(s.category)}
       ${s.width ? ` · ${esc(s.width)}×${esc(s.height)} ซม.` : ''} · ×${esc(s.quantity)} ป้าย · ${(s.urls || []).length} รูป
       ${pendingRows.has(String(s.stamp)) ? '<span class="tag sending">มีแก้ไขรอส่ง</span>' : ''}${pendingDel.has(String(s.stamp)) ? '<span class="tag error">รอลบ</span>' : ''}</span>
       ${(s.urls || []).length ? `<div class="th">${s.urls.map((u) => { const t = thumb(u); return t ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(t)}" alt=""></a>` : ''; }).join('')}</div>` : ''}
@@ -386,14 +469,14 @@ function splitOwner(o) {
   const t = String(o || '');
   for (const opt of Array.from($('prefix').options, (x) => x.value).filter(Boolean)) {
     if (opt !== 'อื่นๆ' && t.startsWith(opt)) {
-      const rest = t.slice(opt.length);
-      return { prefix: opt, name: rest.trim(), sep: rest.startsWith(' ') ? ' ' : '' };
+      return { prefix: opt, name: t.slice(opt.length).trim() };
     }
   }
-  return { prefix: '', name: t, sep: '' };   // ไม่มีคำนำหน้าที่รู้จัก เก็บข้อความเดิมไว้ทั้งก้อน
+  return { prefix: '', name: t };   // ไม่มีคำนำหน้าที่รู้จัก เก็บข้อความเดิมไว้ทั้งก้อน
 }
 $('dbSearch').addEventListener('input', renderDb);
 $('dbChips').addEventListener('click', (e) => { const f = e.target.dataset.f; if (f === undefined) return; dbFilter = f; renderDb(); });
+$('dbMoos').addEventListener('click', (e) => { const m = e.target.dataset.m; if (m === undefined) return; dbMoo = m; renderDb(); });
 $('dbRefresh').onclick = () => refreshCache('manual');
 $('dbList').addEventListener('click', async (e) => {
   const t = e.target, row = +(t.dataset.dbedit || t.dataset.dbadd || t.dataset.dbdel);
@@ -403,7 +486,7 @@ $('dbList').addEventListener('click', async (e) => {
   const busy = pendingRows.has(String(s.stamp)) || pendingDel.has(String(s.stamp));
   if (t.dataset.dbdel) {
     if (busy) { alert('ป้ายนี้มีรายการรอส่งอยู่แล้ว กรุณาจัดการที่ช่อง "รอส่งขึ้นระบบ" ด้านล่างก่อน'); return; }
-    if (!confirm(`ลบป้าย "${s.signLabel}" ของร้าน "${s.shopName}" ออกจากระบบ?\nรูปของป้ายนี้ใน Drive จะถูกลบด้วย (ส่งลบจริงเมื่อมีเน็ต ยกเลิกได้ที่ช่อง "รอส่งขึ้นระบบ")`)) return;
+    if (!confirm(`ลบป้าย "${splitLabel(s.signLabel).label || addrText(splitLabel(s.signLabel)) || s.signLabel}" ของร้าน "${s.shopName}" ออกจากระบบ?\nรูปของป้ายนี้ใน Drive จะถูกลบด้วย (ส่งลบจริงเมื่อมีเน็ต ยกเลิกได้ที่ช่อง "รอส่งขึ้นระบบ")`)) return;
     await putItem({
       id: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)),
       createdAt: Date.now(), state: 'pending', err: '',
@@ -420,9 +503,10 @@ $('dbList').addEventListener('click', async (e) => {
   ensurePrefix(own.prefix);
   $('shopName').value = s.shopName; $('ownerName').value = own.name; $('category').value = s.category;
   if (t.dataset.dbedit) {
-    editMeta = { row: s.row, stamp: s.stamp, sep: own.sep };
+    editMeta = { row: s.row, stamp: s.stamp };
     $('status').value = s.surveyStatus; $('qty').value = s.quantity;
-    $('signLabel').value = s.signLabel; $('signType').value = s.signType || '';
+    { const a = splitLabel(s.signLabel); $('signLabel').value = a.label; $('houseNo').value = a.house; $('moo').value = a.moo; }
+    $('signType').value = s.signType || '';
     $('width').value = s.width || ''; $('height').value = s.height || '';
     $('sides').value = String(Math.min(Math.max(s.sideCount, 1), 4));
     $('status').dispatchEvent(new Event('change'));
@@ -431,7 +515,9 @@ $('dbList').addEventListener('click', async (e) => {
     $('ctx').hidden = false;
     $('ctx').innerHTML = `กำลังแก้ไขรายการในระบบ: ${esc(s.shopName)} <button id="cancelEdit" type="button">ยกเลิก</button>`;
   } else {
-    sepOverride = own.sep;
+    // เติมบ้านเลขที่/หมู่จากป้ายล่าสุดของร้านนี้ (ล้างชื่อป้ายไว้ให้กรอกใหม่)
+    const lat = dbSigns.filter((x) => shopKey(x) === shopKey(s)).map((x) => ({ r: x.row, a: splitLabel(x.signLabel) })).filter((x) => x.a.house || x.a.moo).sort((a, b) => b.r - a.r)[0];
+    if (lat) { $('houseNo').value = lat.a.house; $('moo').value = lat.a.moo; }
     $('ctx').hidden = false;
     $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${s.shopName}" (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
   }
@@ -450,7 +536,7 @@ async function renderQueue(live) {
   items.forEach((x) => { const k = shopKey(x.data); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
   $('queue').innerHTML = [...groups.values()].map((g) => `<div class="q"><b>${esc(g[0].data.shopName)}</b> · ${esc(g[0].data.ownerName)} (${g.length} รายการ)
     <br><button class="btn sm" type="button" data-add="${esc(g[0].id)}">＋ เพิ่มป้ายในร้านนี้</button>
-    ${g.map((x) => `<div class="sign"><span class="t">${esc(x.data.signLabel)} · ${esc(x.data.category)} · ${esc(x.data.surveyStatus)}
+    ${g.map((x) => `<div class="sign"><span class="t">${labelHtml(x.data.signLabel)} · ${esc(x.data.category)} · ${esc(x.data.surveyStatus)}
       ${x.data.width ? ` · ${esc(x.data.width)}×${esc(x.data.height)} ซม.` : ''} · ×${esc(x.data.quantity)} ป้าย · ${x.photos.filter(Boolean).length} รูป
       ${x.edit ? '<span class="tag">แก้ไขรายการเดิม</span>' : ''}${x.del ? '<span class="tag error">ลบออกจากระบบ</span>' : ''}<span class="tag ${x.state}">${label[x.state] || 'รอส่ง'}</span>${x.err ? ` <span class="err">${esc(x.err)}</span>` : ''}</span>
       ${x.del ? '' : `<button class="btn alt sm" type="button" data-edit="${esc(x.id)}">แก้ไข</button>`}
@@ -467,13 +553,13 @@ function ownerParts(it) {
   return { prefix: 'อื่นๆ', ownerName: o };
 }
 function fillShopFields(it) {
-  const p = ownerParts(it);
+  const p = ownerParts(it), a = splitLabel(it.data.signLabel);
   ensurePrefix(p.prefix); $('shopName').value = it.data.shopName;
-  $('ownerName').value = p.ownerName; $('signLabel').value = it.data.signLabel;
+  $('ownerName').value = p.ownerName; $('houseNo').value = a.house; $('moo').value = a.moo;
   $('category').value = it.data.category;
 }
 function clearForm() {
-  editingId = null; editMeta = null; sepOverride = null; kept = []; $('f').reset(); photos = [];
+  editingId = null; editMeta = null; kept = []; $('f').reset(); photos = [];
   $('ctx').hidden = true; $('status').dispatchEvent(new Event('change')); renderSlots();
 }
 $('ctx').addEventListener('click', (e) => { if (e.target.id === 'cancelEdit') { clearForm(); $('msg').textContent = ''; } });
@@ -492,18 +578,18 @@ $('queue').addEventListener('click', async (e) => {
   fillShopFields(it);
   if (t.dataset.edit) {
     editingId = id;
+    $('signLabel').value = splitLabel(it.data.signLabel).label;
     $('status').value = it.data.surveyStatus; $('qty').value = it.data.quantity;
     $('signType').value = it.data.signType; $('width').value = it.data.width;
     $('height').value = it.data.height; $('sides').value = it.data.sideCount;
     $('status').dispatchEvent(new Event('change'));
     photos = it.photos.slice();
     kept = it.photos.map((p, i) => (p ? null : ((it.urls || [])[i] || null)));
-    if (it.edit) editMeta = Object.assign({}, it.edit); else sepOverride = it.sep == null ? null : it.sep;
+    if (it.edit) editMeta = Object.assign({}, it.edit);
     renderSlots();
     $('ctx').hidden = false;
     $('ctx').innerHTML = `กำลังแก้ไขรายการ: ${esc(it.data.shopName)} <button id="cancelEdit" type="button">ยกเลิก</button>`;
   } else {
-    sepOverride = it.sep == null ? null : it.sep;
     $('ctx').hidden = false;
     $('ctx').textContent = `กำลังเพิ่มป้ายให้ร้าน "${it.data.shopName}" (ข้อมูลร้านถูกคงไว้ แก้ได้)`;
   }
