@@ -43,6 +43,14 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
 .btn.alt{background:#475569}.btn.red{background:#dc2626}
 .go{width:100%;margin:14px 0 0;padding:14px;font-size:17px}
 .q{border-top:1px solid #dbe7f0;padding:10px 0}
+#dbTools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+#dbTools select,.pager select{width:auto;margin:0;padding:6px 8px}
+.btn:disabled{opacity:.4}
+.pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;font-size:14px}
+#dbList.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#dbList.grid .q{border:1px solid #cfe0ec;border-radius:10px;padding:8px;background:#f8fbfd;cursor:pointer;font-size:14px}
+#dbList.grid .q.open{grid-column:1/-1;cursor:default}
+#dbList.grid .q:not(.open) .sign,#dbList.grid .q:not(.open) .btn,#dbList.grid .q:not(.open) br{display:none}
 .tag{font-size:13px;padding:2px 8px;border-radius:99px;background:#e2e8f0}
 .tag.error{background:#fecaca}.tag.sending{background:#fde68a}
 #msg{margin-top:10px;font-weight:600}.ok{color:#15803d}.err{color:#b91c1c}
@@ -108,7 +116,13 @@ input,select{width:100%;font:inherit;padding:11px;border:1px solid #9fb8cb;borde
   <div id="dbMoos"></div>
   <div id="dbSum" style="margin-top:8px;font-weight:600"></div>
   <button class="btn" id="dbRefresh" type="button">↻ ดึงข้อมูลล่าสุด</button>
+  <div id="dbTools">
+    <select id="dbViewSel" aria-label="รูปแบบ"><option value="list">☰ แบบรายการ</option><option value="grid">▦ แบบกริด</option></select>
+    <select id="dbPerSel" aria-label="ร้านต่อหน้า"><option value="10">10 ร้าน/หน้า</option><option value="20">20 ร้าน/หน้า</option><option value="50">50 ร้าน/หน้า</option><option value="100">100 ร้าน/หน้า</option></select>
+  </div>
+  <div id="dbPagerTop" class="pager"></div>
   <div id="dbList"></div>
+  <div id="dbPagerBot" class="pager"></div>
 </details>
 </section>
 
@@ -405,6 +419,8 @@ async function syncAll() {
 }
 
 /* ---------- ข้อมูลในระบบ: ดึงมาเก็บในเครื่อง ดู และแก้ไข ---------- */
+let dbPage = 1, dbPer = 20, dbView = 'list';
+try { dbPer = +localStorage.getItem('dbPer') || 20; dbView = localStorage.getItem('dbView') || 'list'; } catch (e) {}
 let dbFilter = '', dbMoo = '', dbSigns = [], dbAt = 0, refreshing = false, pendingRows = new Set(), pendingDel = new Set();
 async function loadCache() {
   try { const c = await kvGet('list'); if (c) { dbSigns = c.signs || []; dbAt = c.at || 0; } } catch (e) {}
@@ -453,7 +469,16 @@ function renderDb() {
   const groups = new Map();
   sel.forEach((r) => { const k = shopKey(r.s); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r.s); });
   const arr = [...groups.values()].sort((a, b) => Math.max(...b.map((x) => x.row)) - Math.max(...a.map((x) => x.row)));
-  const shown = (q || dbFilter || dbMoo) ? arr : arr.slice(0, 30);
+  const pages = Math.max(1, Math.ceil(arr.length / dbPer));
+  if (dbPage > pages) dbPage = pages;
+  const from = (dbPage - 1) * dbPer, shown = arr.slice(from, from + dbPer);
+  $('dbList').className = dbView === 'grid' ? 'grid' : '';
+  $('dbViewSel').value = dbView; $('dbPerSel').value = String(dbPer);
+  const pg = !arr.length ? '' : `<button type="button" class="btn sm" data-pg="${dbPage - 1}" ${dbPage <= 1 ? 'disabled' : ''}>◀</button>
+    <select data-pgsel aria-label="เลือกหน้า">${Array.from({ length: pages }, (_, i) => `<option value="${i + 1}" ${i + 1 === dbPage ? 'selected' : ''}>หน้า ${i + 1}</option>`).join('')}</select>
+    <button type="button" class="btn sm" data-pg="${dbPage + 1}" ${dbPage >= pages ? 'disabled' : ''}>▶</button>
+    <span>ร้านที่ ${from + 1}–${from + shown.length} จาก ${arr.length} ร้าน</span>`;
+  $('dbPagerTop').innerHTML = pg; $('dbPagerBot').innerHTML = pg;
   $('dbList').innerHTML = shown.map((g) => `<div class="q"><b>${esc(g[0].shopName)}</b> · ${esc(g[0].ownerName)} (${g.length} รายการ)${g.some((x) => x.surveyStatus !== 'สำรวจแล้ว') ? ` <span class="tag st no">ยังไม่สำรวจ ${g.filter((x) => x.surveyStatus !== 'สำรวจแล้ว').length}</span>` : ''}
     <br><button class="btn sm" type="button" data-dbadd="${g[0].row}">＋ เพิ่มป้ายในร้านนี้</button>
     <button class="btn alt sm" type="button" data-dbren="${g[0].row}">✏️ แก้ชื่อร้าน/เจ้าของ</button>
@@ -480,9 +505,20 @@ function splitOwner(o) {
   }
   return { prefix: '', name: t };   // ไม่มีคำนำหน้าที่รู้จัก เก็บข้อความเดิมไว้ทั้งก้อน
 }
-$('dbSearch').addEventListener('input', renderDb);
-$('dbChips').addEventListener('click', (e) => { const f = e.target.dataset.f; if (f === undefined) return; dbFilter = f; renderDb(); });
-$('dbMoos').addEventListener('click', (e) => { const m = e.target.dataset.m; if (m === undefined) return; dbMoo = m; renderDb(); });
+$('dbSearch').addEventListener('input', () => { dbPage = 1; renderDb(); });
+const goPage = (p) => { dbPage = Math.max(1, +p || 1); renderDb(); $('dbTools').scrollIntoView({ block: 'start' }); };
+['dbPagerTop', 'dbPagerBot'].forEach((id) => {
+  $(id).addEventListener('click', (e) => { const b = e.target.closest('[data-pg]'); if (b && !b.disabled) goPage(b.dataset.pg); });
+  $(id).addEventListener('change', (e) => { if (e.target.hasAttribute('data-pgsel')) goPage(e.target.value); });
+});
+$('dbViewSel').addEventListener('change', (e) => { dbView = e.target.value; try { localStorage.setItem('dbView', dbView); } catch (x) {} renderDb(); });
+$('dbPerSel').addEventListener('change', (e) => { dbPer = +e.target.value; dbPage = 1; try { localStorage.setItem('dbPer', dbPer); } catch (x) {} renderDb(); });
+$('dbList').addEventListener('click', (e) => {   // แบบกริด: แตะการ์ดเพื่อขยาย/ย่อ
+  const q = e.target.closest('.q');
+  if (dbView === 'grid' && q && !e.target.closest('button')) q.classList.toggle('open');
+});
+$('dbChips').addEventListener('click', (e) => { const f = e.target.dataset.f; if (f === undefined) return; dbFilter = f; dbPage = 1; renderDb(); });
+$('dbMoos').addEventListener('click', (e) => { const m = e.target.dataset.m; if (m === undefined) return; dbMoo = m; dbPage = 1; renderDb(); });
 $('dbRefresh').onclick = () => refreshCache('manual');
 $('dbList').addEventListener('click', async (e) => {   // แก้ชื่อร้าน/เจ้าของทุกป้ายในครั้งเดียว (ต้องต่อเน็ต)
   const row = +e.target.dataset.dbren;
